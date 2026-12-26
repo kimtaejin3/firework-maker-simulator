@@ -427,7 +427,15 @@ class SoundEngine {
     if (!ctx || !this.noiseBuffer) return;
     const now = ctx.currentTime;
 
-    const duration = type === 'grand' ? 1.45 : type === 'rocket' ? 1.25 : 0.7;
+    const duration = {
+      rocket: 1.25,
+      fountain: 0.7,
+      grand: 1.45,
+      shell: 1.35,
+      candle: 0.55,
+      sparkler: 0.5,
+    }[type];
+    const isHeavy = type === 'grand' || type === 'shell';
 
     // Pressurized air whoosh
     const noise = ctx.createBufferSource();
@@ -435,14 +443,14 @@ class SoundEngine {
 
     const filter = ctx.createBiquadFilter();
     filter.type = 'bandpass';
-    filter.frequency.setValueAtTime(type === 'grand' ? 420 : 620, now);
+    filter.frequency.setValueAtTime(isHeavy ? 420 : 620, now);
     filter.frequency.exponentialRampToValueAtTime(2900, now + duration * 0.55);
     filter.frequency.exponentialRampToValueAtTime(950, now + duration);
     filter.Q.value = 1.8;
 
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(type === 'grand' ? 0.24 : 0.18, now + 0.08);
+    gain.gain.linearRampToValueAtTime(isHeavy ? 0.24 : type === 'candle' ? 0.12 : 0.18, now + 0.08);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
 
     noise.connect(filter);
@@ -452,7 +460,7 @@ class SoundEngine {
     noise.stop(now + duration + 0.05);
 
     // Subtle rising rocket whistle for rocket/grand
-    if (type !== 'fountain') {
+    if (type === 'rocket' || type === 'grand' || type === 'candle') {
       const whistle = ctx.createOscillator();
       const wGain = ctx.createGain();
       whistle.type = 'sine';
@@ -470,7 +478,10 @@ class SoundEngine {
       whistle.stop(now + duration);
     }
 
-    // Launch thump at tube exit
+    this.vibrate(isHeavy ? [30, 40, 30] : 22);
+    if (type === 'sparkler') return;
+
+    // Launch thump at tube exit (deepest for the shell leaving its mortar)
     const thump = ctx.createOscillator();
     const tGain = ctx.createGain();
     thump.type = 'sine';
@@ -478,15 +489,13 @@ class SoundEngine {
     thump.frequency.exponentialRampToValueAtTime(40, now + 0.18);
 
     tGain.gain.setValueAtTime(0.001, now);
-    tGain.gain.linearRampToValueAtTime(type === 'grand' ? 0.28 : 0.2, now + 0.01);
+    tGain.gain.linearRampToValueAtTime(type === 'shell' ? 0.46 : isHeavy ? 0.28 : type === 'candle' ? 0.14 : 0.2, now + 0.01);
     tGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
 
     thump.connect(tGain);
     tGain.connect(ctx.destination);
     thump.start(now);
     thump.stop(now + 0.24);
-
-    this.vibrate(type === 'grand' ? [30, 40, 30] : 22);
   }
 
   public playAerialBurst(intensity = 1.0, distanceSec = 0.08): void {

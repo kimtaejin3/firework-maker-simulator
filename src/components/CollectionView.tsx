@@ -9,7 +9,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useFireworkStore } from '../store/useFireworkStore';
-import { FIREWORK_TYPE_INFO } from '../data/catalog';
+import { FIREWORK_TYPE_INFO, getPreviewFocus, getProductDisplayName } from '../data/catalog';
 import { soundEngine } from '../audio/soundEngine';
 
 export const CollectionView: React.FC = () => {
@@ -97,7 +97,8 @@ export const CollectionView: React.FC = () => {
                     {previewImg ? (
                       <img
                         src={previewImg}
-                        alt={item.name}
+                        alt={getProductDisplayName(item)}
+                        style={{ objectPosition: getPreviewFocus(item) }}
                         className="h-full w-full object-cover transition duration-500 group-hover:scale-105"
                       />
                     ) : (
@@ -111,7 +112,7 @@ export const CollectionView: React.FC = () => {
                           {item.collectionNumber}
                         </span>
                         <span className="mt-1 line-clamp-1 font-serif text-xs font-semibold text-white">
-                          {item.name}
+                          {getProductDisplayName(item)}
                         </span>
                       </div>
                     )}
@@ -131,11 +132,13 @@ export const CollectionView: React.FC = () => {
                   {/* Metadata */}
                   <div className="flex flex-1 flex-col justify-between p-3">
                     <div>
-                      <p className="truncate text-[10px] text-amber-200/75">
-                        {item.packagingDesign.brandName || item.brandName}
-                      </p>
+                      {item.packagingDesign.brandName && (
+                        <p className="truncate text-[10px] text-amber-200/75">
+                          {item.packagingDesign.brandName}
+                        </p>
+                      )}
                       <h3 className="truncate text-xs font-semibold text-white">
-                        {item.packagingDesign.productName || item.name}
+                        {getProductDisplayName(item)}
                       </h3>
                       <p className="mt-0.5 text-[10px] text-stone-400">
                         {FIREWORK_TYPE_INFO[item.fireworkType].name} · {dateText}
@@ -150,10 +153,10 @@ export const CollectionView: React.FC = () => {
                           soundEngine.playClick();
                           loadFromCollection(item.id, 'launch');
                         }}
-                        className="inline-flex flex-1 items-center justify-center gap-1 rounded-full bg-amber-400/90 py-1.5 text-[11px] font-semibold text-stone-950 transition hover:bg-amber-300 active:scale-95"
+                        className="inline-flex flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-full bg-amber-400/90 py-1.5 text-[11px] font-semibold text-stone-950 transition hover:bg-amber-300 active:scale-95"
                       >
                         <Flame className="h-3 w-3" />
-                        발사하기
+                        발사
                       </button>
 
                       <button

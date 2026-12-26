@@ -1,17 +1,26 @@
 import React, { useEffect, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
-import { Bloom, EffectComposer } from '@react-three/postprocessing';
+import { Bloom, EffectComposer, ToneMapping } from '@react-three/postprocessing';
+import { ToneMappingMode } from 'postprocessing';
 import * as THREE from 'three';
 import { ArrowLeft, ArrowRight, CheckCircle2, ScanLine } from 'lucide-react';
-import { FireworkModel3D } from '../components/FireworkModel3D';
-import { WorkshopEnvironment3D } from './WorkshopEnvironment3D';
+import { FireworkModel3D, getFireworkSize } from '../components/FireworkModel3D';
+import { FIREWORK_TYPE_INFO, getProductDisplayName } from '../data/catalog';
+import { MAT_TOP_Y, PEDESTAL_HEIGHT, WorkshopEnvironment3D } from './WorkshopEnvironment3D';
 import { useFireworkStore } from '../store/useFireworkStore';
 import { soundEngine } from '../audio/soundEngine';
 
 // Vertical golden scanning ring that sweeps smoothly across the firework during quality inspection
-const GoldenScanRing: React.FC<{ scanning: boolean; onScanDone: () => void }> = ({
+const GoldenScanRing: React.FC<{
+  scanning: boolean;
+  height: number;
+  radius: number;
+  onScanDone: () => void;
+}> = ({
   scanning,
+  height,
+  radius,
   onScanDone,
 }) => {
   const ringRef = useRef<THREE.Group>(null);
@@ -36,9 +45,8 @@ const GoldenScanRing: React.FC<{ scanning: boolean; onScanDone: () => void }> = 
     progressRef.current += Math.min(delta, 0.05) * 0.72;
     const p = Math.min(1, progressRef.current);
 
-    // Smooth up-and-down sweep from y=0.12 -> y=1.85 -> y=0.25
-    const y = p < 0.6 ? 0.12 + (p / 0.6) * 1.75 : 1.87 - ((p - 0.6) / 0.4) * 1.55;
-    grp.position.y = y;
+    // Sweep up past the top, then settle back down
+    grp.position.y = height * (p < 0.6 ? 0.04 + (p / 0.6) * 1.0 : 1.04 - ((p - 0.6) / 0.4) * 0.9);
     grp.rotation.y += delta * 2.4;
 
     if (p >= 1 && !notifiedRef.current) {
@@ -50,7 +58,7 @@ const GoldenScanRing: React.FC<{ scanning: boolean; onScanDone: () => void }> = 
   return (
     <group ref={ringRef} visible={false}>
       <mesh rotation={[-Math.PI / 2, 0, 0]}>
-        <torusGeometry args={[0.78, 0.016, 12, 64]} />
+        <torusGeometry args={[radius, 0.007, 12, 72]} />
         <meshStandardMaterial
           color="#ffe38a"
           emissive="#ffd15c"
@@ -59,7 +67,7 @@ const GoldenScanRing: React.FC<{ scanning: boolean; onScanDone: () => void }> = 
         />
       </mesh>
       <mesh rotation={[-Math.PI / 2, 0, 0]}>
-        <ringGeometry args={[0.42, 0.78, 48]} />
+        <ringGeometry args={[radius * 0.6, radius, 64]} />
         <meshBasicMaterial
           color="#ffd15c"
           transparent
@@ -85,17 +93,58 @@ export const InspectionScene3D: React.FC<InspectionScene3DProps> = ({
 }) => {
   const product = useFireworkStore((s) => s.currentProduct);
   const qualityTier = useFireworkStore((s) => s.qualityTier);
-  const { camera, size } = useThree();
-  const initializedRef = useRef(false);
+  const { camera, size, gl } = useThree();
   const isPortrait = size.height > size.width;
+  const { height, radius } = getFireworkSize(product.fireworkType, product.sizePreset);
+  const baseY = MAT_TOP_Y + PEDESTAL_HEIGHT;
+  const targetY = baseY + height * 0.5;
+  const distance = Math.max(height * 1.75, radius * (isPortrait ? 6.4 : 4), 1.7) + 0.35;
 
   useEffect(() => {
-    if (!initializedRef.current) {
-      initializedRef.current = true;
-      camera.position.set(0.45, 1.38, isPortrait ? 3.55 : 2.85);
-      camera.lookAt(0, 0.85, 0);
-    }
-  }, [camera, isPortrait]);
+    camera.position.set(0, targetY + distance * 0.24, distance);
+    camera.lookAt(0, targetY, 0);
+  }, [camera, distance, targetY]);
+
+  // Horizontal drags turn the product itself (full 360° with inertia); the camera only tilts and zooms
+  const azimuth = 0;
+  const turntableRef = useRef<THREE.Group>(null);
+  const spinVelocityRef = useRef(0);
+  useEffect(() => {
+    const canvas = gl.domElement;
+    const pointers = new Set<number>();
+    let lastX = 0;
+    const onDown = (e: PointerEvent) => {
+      pointers.add(e.pointerId);
+      lastX = e.clientX;
+      spinVelocityRef.current = 0;
+    };
+    const onMove = (e: PointerEvent) => {
+      if (!pointers.has(e.pointerId) || pointers.size !== 1 || !turntableRef.current) return;
+      const turn = (e.clientX - lastX) * 0.0105;
+      lastX = e.clientX;
+      turntableRef.current.rotation.y += turn;
+      spinVelocityRef.current = turn * 28;
+    };
+    const onUp = (e: PointerEvent) => {
+      pointers.delete(e.pointerId);
+    };
+    canvas.addEventListener('pointerdown', onDown);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+    return () => {
+      canvas.removeEventListener('pointerdown', onDown);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+  }, [gl]);
+
+  useFrame((_, delta) => {
+    if (!turntableRef.current) return;
+    turntableRef.current.rotation.y += spinVelocityRef.current * delta;
+    spinVelocityRef.current *= Math.exp(-3.2 * delta);
+  });
 
   return (
     <group>
@@ -106,41 +155,51 @@ export const InspectionScene3D: React.FC<InspectionScene3DProps> = ({
         position={[-2.2, 3.0, 2.2]}
         angle={0.55}
         penumbra={0.6}
-        intensity={16}
+        intensity={9}
         color="#fff6e6"
       />
       <spotLight
         position={[2.4, 2.6, -1.8]}
         angle={0.55}
         penumbra={0.7}
-        intensity={14}
+        intensity={8}
         color="#9ec5ff"
       />
 
-      <group position={[0, 0.065, 0]}>
-        <FireworkModel3D product={product} wrapProgress={1} showMaterialShimmer={false} />
-        <GoldenScanRing scanning={scanning} onScanDone={onScanDone} />
+      <group position={[0, baseY, 0]}>
+        <group ref={turntableRef}>
+          <FireworkModel3D product={product} wrapProgress={1} showStand />
+        </group>
+        <GoldenScanRing
+          scanning={scanning}
+          height={height}
+          radius={radius + 0.16}
+          onScanDone={onScanDone}
+        />
       </group>
 
       <OrbitControls
         makeDefault
-        target={[0, 0.85, 0]}
+        target={[0, targetY, 0]}
         enablePan={false}
         enableDamping
         dampingFactor={0.07}
-        minDistance={1.9}
-        maxDistance={5.2}
+        minDistance={Math.max(0.8, radius * 2.6)}
+        maxDistance={4.6}
         minPolarAngle={Math.PI * 0.16}
-        maxPolarAngle={Math.PI * 0.56}
+        maxPolarAngle={Math.PI * 0.5}
+        minAzimuthAngle={azimuth}
+        maxAzimuthAngle={azimuth}
       />
 
       <EffectComposer multisampling={0}>
         <Bloom
           mipmapBlur
-          luminanceThreshold={0.82}
-          intensity={qualityTier === 'low' ? 0.5 : 0.82}
+          luminanceThreshold={1.05}
+          intensity={qualityTier === 'low' ? 0.4 : 0.6}
           radius={0.6}
         />
+        <ToneMapping mode={ToneMappingMode.ACES_FILMIC} />
       </EffectComposer>
     </group>
   );
@@ -215,12 +274,18 @@ export const InspectionOverlay: React.FC<InspectionOverlayProps> = ({
         {/* Minimal Product Branding Pill */}
         <div className="glass-pill flex flex-col items-center rounded-2xl px-5 py-2.5 text-center">
           <div className="flex items-center gap-2 text-[10px] tracking-[0.2em] text-amber-200/80">
-            <span>{product.packagingDesign.brandName || product.brandName}</span>
+            {product.packagingDesign.brandName && (
+              <>
+                <span>{product.packagingDesign.brandName}</span>
+                <span className="opacity-40">·</span>
+              </>
+            )}
+            <span>{FIREWORK_TYPE_INFO[product.fireworkType].name}</span>
             <span className="opacity-40">·</span>
             <span>{product.collectionNumber}</span>
           </div>
           <h2 className="mt-0.5 text-sm font-semibold tracking-wide text-white">
-            {product.packagingDesign.productName || product.name}
+            {getProductDisplayName(product)}
           </h2>
           <span className="mt-0.5 text-[10px] text-stone-400">
             {dateStr} · 360° 드래그 & 핀치 확대

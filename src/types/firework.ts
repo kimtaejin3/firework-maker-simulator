@@ -1,4 +1,4 @@
-export type FireworkType = 'rocket' | 'fountain' | 'grand';
+export type FireworkType = 'rocket' | 'fountain' | 'grand' | 'shell' | 'candle' | 'sparkler';
 
 export type FireworkPattern =
   | 'circle'
@@ -58,6 +58,7 @@ export interface VirtualMaterial {
 }
 
 export type PackagingTemplateId =
+  | 'kraft-natural'
   | 'korean-retro'
   | 'red-traditional'
   | 'gold-premium'
@@ -99,7 +100,6 @@ export interface PackagingDesign {
   productName: string;
   brandName: string;
   fontFamily: string;
-  logoText: string;
   stickers: StickerItem[];
   customImage: string | null;
 }
@@ -180,9 +180,18 @@ export interface PackagingTemplateOption {
   backgroundColor: string;
   secondaryColor: string;
   accentColor: string;
+  /** Default ink colour for user-entered text on this paper */
+  textColor: string;
+  /** Hot-foil colour stamped into the metalness / roughness maps */
+  foilColor: string;
+  /** Matte paper roughness before foil and grain (0..1) */
+  paperRoughness: number;
+  /** Paper metalness; 0 for real paper, high only for full-foil stock */
+  paperMetalness: number;
+  /** Stamp the product name in foil instead of ink */
+  foilTitle: boolean;
   patternId: PackagingPatternId;
   fontFamily: string;
-  suggestedLogo: string;
 }
 
 export interface StickerLibraryOption {

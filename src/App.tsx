@@ -219,7 +219,15 @@ const FireworkSimulatorApp: React.FC = () => {
     if (snapshotTimerRef.current !== null) {
       window.clearTimeout(snapshotTimerRef.current);
     }
-    const delayMs = productType === 'fountain' ? 1650 : 480;
+    // Wait until the effect is at its fullest
+    const delayMs = {
+      rocket: 480,
+      shell: 620,
+      grand: 520,
+      candle: 380,
+      fountain: 2600,
+      sparkler: 2200,
+    }[productType];
     snapshotTimerRef.current = window.setTimeout(() => {
       const shot = captureCanvasDataUrl();
       if (shot) setLaunchSnapshot(shot);

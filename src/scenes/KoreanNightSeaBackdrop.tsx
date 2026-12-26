@@ -1,101 +1,15 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 
-const OCEAN_VERTEX_SHADER = /* glsl */ `
-  uniform float uTime;
-  uniform float uOceanStartZ;
-  varying vec3 vWorldPos;
-  varying vec2 vUv;
+// All colours below are design-token sRGB hex values, converted to linear by THREE.Color.
 
-  void main() {
-    vUv = uv;
-    vec3 pos = position;
-    vec4 wp = modelMatrix * vec4(pos, 1.0);
-
-    // Gentle multi-directional coastal night swell
-    float w1 = sin(wp.x * 0.14 + uTime * 0.85) * 0.14;
-    float w2 = cos(wp.z * 0.22 - uTime * 1.15) * 0.11;
-    float w3 = sin((wp.x * 0.31 - wp.z * 0.18) + uTime * 1.65) * 0.05;
-    // Calm near shoreline, fuller swell further out
-    float shoreFade = smoothstep(uOceanStartZ + 1.0, uOceanStartZ - 18.0, wp.z);
-    wp.y += (w1 + w2 + w3) * shoreFade;
-
-    vWorldPos = wp.xyz;
-    gl_Position = projectionMatrix * viewMatrix * wp;
-  }
-`;
-
-const OCEAN_FRAGMENT_SHADER = /* glsl */ `
-  uniform float uTime;
-  uniform float uOceanStartZ;
-  uniform vec3 uFlashColor;
-  uniform float uFlashIntensity;
-  uniform vec3 uMoonDir;
-
-  varying vec3 vWorldPos;
-  varying vec2 vUv;
-
-  void main() {
-    vec2 p = vWorldPos.xz;
-
-    // Layered procedural wave normal perturbation
-    float n1 = cos(p.x * 0.42 + p.y * 0.18 + uTime * 1.35);
-    float n2 = sin(p.x * 0.19 - p.y * 0.56 + uTime * 1.9);
-    float n3 = cos(p.x * 1.05 + p.y * 0.88 - uTime * 2.6) * 0.45;
-    float n4 = sin(p.x * 1.85 - p.y * 1.42 + uTime * 3.1) * 0.25;
-
-    vec3 normal = normalize(vec3(
-      (n1 * 0.11 + n3 * 0.08 + n4 * 0.05),
-      1.0,
-      (n2 * 0.13 + n3 * 0.09 - n4 * 0.05)
-    ));
-
-    vec3 viewDir = normalize(cameraPosition - vWorldPos);
-    float fresnel = pow(1.0 - max(dot(viewDir, normal), 0.0), 3.4);
-
-    // Deep midnight Korean coastal sea palette (linear RGB matching #030712 -> #0a1228 sky)
-    vec3 deepWater = vec3(0.0022, 0.0052, 0.0145);
-    vec3 horizonWater = vec3(0.0065, 0.0135, 0.0320);
-    vec3 col = mix(deepWater, horizonWater, fresnel * 0.78);
-
-    // Shimmering silver-gold moonlight specular path
-    vec3 moonLightDir = normalize(uMoonDir);
-    vec3 moonHalf = normalize(moonLightDir + viewDir);
-    float moonSpecTight = pow(max(dot(normal, moonHalf), 0.0), 120.0);
-    float moonSpecBroad = pow(max(dot(normal, moonHalf), 0.0), 22.0);
-    col += vec3(0.84, 0.90, 1.0) * (moonSpecTight * 0.72 + moonSpecBroad * 0.09);
-
-    // Real-time dynamic firework burst reflection shimmering across dark ocean waves
-    float flashClamped = min(uFlashIntensity, 1.35);
-    if (flashClamped > 0.005) {
-      vec3 burstPos = vec3(0.0, 22.0, -24.0);
-      vec3 flashDir = normalize(burstPos - vWorldPos);
-      vec3 flashHalf = normalize(flashDir + viewDir);
-      float flashSpec = pow(max(dot(normal, flashHalf), 0.0), 26.0);
-      float flashWide = pow(max(dot(normal, flashHalf), 0.0), 5.5);
-      float distAtten = exp(-length(vWorldPos.xz - vec2(0.0, -32.0)) * 0.011);
-      col += uFlashColor * flashClamped * (flashSpec * 0.95 + flashWide * 0.18 + fresnel * 0.06) * (0.4 + 0.6 * distAtten);
-    }
-
-    // Subtle distant city warm glow reflection near the horizon
-    float horizonGlow = smoothstep(-58.0, -128.0, vWorldPos.z);
-    float cityWave = 0.5 + 0.5 * sin(p.x * 0.12 + n2 * 1.4);
-    col += vec3(0.14, 0.085, 0.042) * horizonGlow * (0.14 + 0.12 * cityWave);
-
-    // Soft foamy surf whisper right at the sandy shoreline
-    float shoreDist = abs(vWorldPos.z - uOceanStartZ + sin(p.x * 0.22 + uTime * 0.7) * 0.55);
-    float foam = smoothstep(1.35, 0.0, shoreDist) * (0.24 + 0.12 * sin(uTime * 1.4 + p.x * 0.35));
-    col += vec3(0.16, 0.23, 0.34) * foam * 0.42;
-
-    // Gentle distance fog blending seamlessly into the midnight navy-indigo horizon
-    float fogFactor = smoothstep(65.0, 178.0, length(vWorldPos.xz));
-    vec3 nightFog = vec3(0.0036, 0.0068, 0.0225) + uFlashColor * min(uFlashIntensity, 1.0) * 0.006;
-    col = mix(col, nightFog, fogFactor * 0.85);
-
-    gl_FragColor = vec4(col, 1.0);
-  }
-`;
+const BRIDGE_Z = -112;
+const BRIDGE_TOWER_X = 17;
+const BRIDGE_HALF_SPAN = 62;
+const DECK_Y = 3.1;
+const TOWER_TOP_Y = 13.4;
+const MOON_POSITION: [number, number, number] = [22, 47, -124];
 
 const SKY_VERTEX_SHADER = /* glsl */ `
   varying vec3 vDir;
@@ -105,478 +19,641 @@ const SKY_VERTEX_SHADER = /* glsl */ `
   }
 `;
 
-// Deep, rich midnight navy-indigo gradient (#030712 zenith -> #0a1228 horizon in linear RGB)
-// Restrained flash scatter keeps the sky dark and dramatic so firework bloom pops intensely.
 const SKY_FRAGMENT_SHADER = /* glsl */ `
+  uniform vec3 uZenith;
+  uniform vec3 uMid;
+  uniform vec3 uHorizon;
+  uniform vec3 uCityGlow;
   uniform vec3 uFlashColor;
   uniform float uFlashIntensity;
+  uniform vec3 uFlashDir;
+  uniform vec3 uMoonDir;
   varying vec3 vDir;
 
+  float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+  float noise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
+  }
+
   void main() {
-    float h = clamp(vDir.y, 0.0, 1.0);
-    vec3 zenith = vec3(0.0010, 0.0023, 0.0068);
-    vec3 midSky = vec3(0.0020, 0.0042, 0.0135);
-    vec3 horizon = vec3(0.0036, 0.0068, 0.0225);
+    vec3 dir = normalize(vDir);
+    float h = max(dir.y, 0.0);
+    vec3 sky = mix(uHorizon, uMid, smoothstep(0.0, 0.26, h));
+    sky = mix(sky, uZenith, smoothstep(0.2, 0.78, h));
 
-    vec3 sky = mix(horizon, midSky, smoothstep(0.0, 0.24, h));
-    sky = mix(sky, zenith, smoothstep(0.22, 0.78, h));
+    // Warm violet light pollution hugging the coastline
+    sky = mix(sky, uCityGlow * 1.5, exp(-h * 15.0) * 0.6);
 
-    // Subtle localized atmospheric scatter — never washes the midnight sky out to grey/brown
-    float clampedFlash = min(uFlashIntensity, 1.0);
-    float scatter = exp(-abs(h - 0.24) * 6.5) * 0.65;
-    sky += uFlashColor * clampedFlash * 0.014 * scatter;
+    // Thin high haze, faintly moonlit
+    vec2 q = dir.xz / (h + 0.22);
+    float haze = smoothstep(0.45, 0.95, noise(q * 1.6) * 0.65 + noise(q * 3.7) * 0.35);
+    float moon = max(dot(dir, uMoonDir), 0.0);
+    sky += vec3(0.010, 0.014, 0.024) * haze * smoothstep(0.02, 0.2, h) * (0.4 + pow(moon, 6.0) * 1.8);
 
-    gl_FragColor = vec4(sky, 1.0);
+    // Firework light scattering in the air around the burst
+    float glow = pow(max(dot(dir, uFlashDir), 0.0), 9.0);
+    sky += uFlashColor * min(uFlashIntensity, 1.0) * (glow * 0.035 + 0.003);
+
+    // Dither away gradient banding
+    sky += (hash(gl_FragCoord.xy) - 0.5) / 420.0;
+    gl_FragColor = vec4(max(sky, 0.0), 1.0);
   }
 `;
 
-// Custom soft circular radial starfield shader with smoothstep falloff + subtle twinkle
-const STARFIELD_VERTEX_SHADER = /* glsl */ `
+const OCEAN_VERTEX_SHADER = /* glsl */ `
+  uniform float uTime;
+  uniform float uShoreZ;
+  varying vec3 vWorldPos;
+
+  void main() {
+    vec4 wp = modelMatrix * vec4(position, 1.0);
+    float offshore = smoothstep(uShoreZ + 1.0, uShoreZ - 22.0, wp.z);
+    wp.y += (sin(wp.x * 0.13 + uTime * 0.8) * 0.15
+           + cos(wp.z * 0.21 - uTime * 1.05) * 0.13
+           + sin(wp.x * 0.29 - wp.z * 0.17 + uTime * 1.5) * 0.06) * offshore;
+    vWorldPos = wp.xyz;
+    gl_Position = projectionMatrix * viewMatrix * wp;
+  }
+`;
+
+const OCEAN_FRAGMENT_SHADER = /* glsl */ `
+  uniform float uTime;
+  uniform float uShoreZ;
+  uniform vec3 uDeep;
+  uniform vec3 uSkyHorizon;
+  uniform vec3 uSkyMid;
+  uniform vec3 uFlashColor;
+  uniform float uFlashIntensity;
+  uniform vec3 uFlashPos;
+  uniform vec3 uMoonDir;
+  varying vec3 vWorldPos;
+
+  float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+  float noise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
+  }
+
+  // Crossing swells plus drifting chop
+  float waveHeight(vec2 p) {
+    float t = uTime;
+    vec2 warp = vec2(noise(p * 0.13 + t * 0.08), noise(p * 0.13 - t * 0.07)) * 3.0;
+    vec2 q = p + warp;
+    float h = sin(q.x * 0.34 + q.y * 0.72 + t * 1.1) * 0.34;
+    h += sin(q.x * -0.52 + q.y * 0.95 + t * 1.45) * 0.22;
+    h += (noise(q * 0.9 + vec2(t * 0.5, t * 0.7)) - 0.5) * 0.62;
+    h += (noise(q * 2.3 - vec2(t * 0.8, -t * 0.6)) - 0.5) * 0.3;
+    return h;
+  }
+
+  // Mirrored light source seen in the water, stretched into a vertical glitter path
+  float glitter(vec3 refl, vec3 lightDir, float tightX, float tightY) {
+    vec2 r = refl.xy / max(length(refl.xz), 0.001);
+    vec2 l = lightDir.xy / max(length(lightDir.xz), 0.001);
+    vec2 d = r - l;
+    return exp(-d.x * d.x * tightX - d.y * d.y * tightY);
+  }
+
+  void main() {
+    vec2 p = vWorldPos.xz;
+    vec3 toCam = cameraPosition - vWorldPos;
+    float dist = length(toCam);
+    vec3 view = toCam / dist;
+
+    // Flatten the ripples with distance so the far sea shimmers instead of aliasing
+    float amp = 0.17 / (1.0 + dist * 0.021);
+    float e = 0.06 + dist * 0.0035;
+    float h0 = waveHeight(p);
+    vec3 n = normalize(vec3(
+      -(waveHeight(p + vec2(e, 0.0)) - h0) / e * amp,
+      1.0,
+      -(waveHeight(p + vec2(0.0, e)) - h0) / e * amp
+    ));
+
+    float fresnel = 0.03 + 0.97 * pow(1.0 - max(dot(view, n), 0.0), 5.0);
+    vec3 refl = reflect(-view, n);
+    refl.y = abs(refl.y);
+
+    vec3 skyRefl = mix(uSkyHorizon, uSkyMid, smoothstep(0.0, 0.4, refl.y));
+    vec3 col = mix(uDeep, skyRefl, clamp(fresnel * 0.9, 0.0, 0.8));
+    col *= 0.86 + 0.28 * h0;
+
+    // Moonlight shimmer
+    col += vec3(0.80, 0.88, 1.0) * glitter(refl, uMoonDir, 700.0, 7.0) * (0.06 + 0.3 * smoothstep(0.1, 0.55, h0));
+
+    // City and bridge lights drawn down into long amber / cyan ribbons
+    float shoreGlow = exp(-refl.y * refl.y * 90.0) * smoothstep(-22.0, -96.0, vWorldPos.z);
+    float column = refl.x / max(-refl.z, 0.05) * 46.0;
+    float streak = pow(noise(vec2(column, 3.7)), 3.0) * 1.7;
+    float cyan = smoothstep(0.6, 0.75, noise(vec2(column * 0.7, 9.1)));
+    col += mix(vec3(1.0, 0.45, 0.11), vec3(0.04, 0.50, 0.94), cyan) * streak * shoreGlow * 0.28;
+
+    // Live firework reflection: a broad colour wash plus a bright broken glitter path
+    float flash = min(uFlashIntensity, 1.35);
+    if (flash > 0.004) {
+      vec3 flashDir = normalize(uFlashPos - vWorldPos);
+      float path = glitter(refl, flashDir, 9.0, 1.5);
+      float sharp = glitter(refl, flashDir, 60.0, 3.2);
+      float sparkle = smoothstep(0.05, 0.5, h0);
+      float glow = path * (0.10 + 0.28 * sparkle) + sharp * (0.12 + 0.38 * sparkle) + 0.012;
+      col += uFlashColor * min(flash * glow, 0.5);
+    }
+
+    // Lapping surf: a bright edge with a thinner line drawing back behind it
+    float wob = noise(vec2(p.x * 0.35, uTime * 0.25)) * 1.6 + sin(uTime * 0.65) * 0.55;
+    float shore = uShoreZ - p.y + wob - 1.2;
+    float lace = 0.45 + 0.55 * noise(p * 3.1 + uTime * 0.3);
+    float foam = smoothstep(0.5, 0.0, abs(shore - 0.2)) * lace;
+    foam += smoothstep(0.35, 0.0, abs(shore - 2.1 - sin(uTime * 0.5) * 0.4)) * lace * 0.45;
+    col += (vec3(0.10, 0.14, 0.20) + uFlashColor * flash * 0.3) * foam;
+
+    // Melt into the horizon
+    col = mix(col, uSkyHorizon * 0.8, smoothstep(85.0, 190.0, dist) * 0.7);
+    gl_FragColor = vec4(col, 1.0);
+  }
+`;
+
+// Round, softly glowing points: stars, bridge beads and city bokeh all use this
+const LIGHT_VERTEX_SHADER = /* glsl */ `
   attribute vec3 aColor;
   attribute float aSize;
   attribute float aPhase;
   attribute float aSpeed;
-
   uniform float uTime;
   uniform float uPixelRatio;
-
+  uniform float uTwinkle;
   varying vec3 vColor;
   varying float vAlpha;
 
   void main() {
     vColor = aColor;
-    float twinkle = 0.66 + 0.34 * sin(uTime * aSpeed + aPhase);
-    vAlpha = twinkle * 0.92;
-
-    vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-    gl_PointSize = clamp(aSize * uPixelRatio * (0.88 + 0.14 * twinkle), 1.8, 9.5);
-    gl_Position = projectionMatrix * mvPosition;
+    vAlpha = 1.0 - uTwinkle * (0.5 + 0.5 * sin(uTime * aSpeed + aPhase));
+    gl_PointSize = aSize * uPixelRatio;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
   }
 `;
 
-const STARFIELD_FRAGMENT_SHADER = /* glsl */ `
+const LIGHT_FRAGMENT_SHADER = /* glsl */ `
+  uniform float uSoftness;
   varying vec3 vColor;
   varying float vAlpha;
 
   void main() {
-    vec2 uv = gl_PointCoord * 2.0 - 1.0;
-    float r = length(uv);
+    float r = length(gl_PointCoord * 2.0 - 1.0);
     if (r > 1.0) discard;
-
-    // Soft circular radial falloff (no square GL_POINTS pixels)
-    float core = smoothstep(0.50, 0.0, r);
-    float halo = smoothstep(1.0, 0.12, r) * 0.42;
-    float alpha = (core + halo) * vAlpha;
-    vec3 col = vColor * (0.72 + core * 0.58);
-
-    gl_FragColor = vec4(col, clamp(alpha, 0.0, 1.0));
+    float core = smoothstep(0.42, 0.0, r);
+    float bokeh = smoothstep(1.0, 0.55, r) * 0.3;
+    float halo = pow(1.0 - r, 2.0) * 0.5;
+    float a = mix(core + halo, bokeh + halo * 0.7, uSoftness) * vAlpha;
+    gl_FragColor = vec4(vColor * (1.0 + core * 0.8), clamp(a, 0.0, 1.0));
   }
 `;
 
-// Photorealistic moon disc with subtle lunar maria shading & soft atmospheric limb
-const MOON_DISC_VERTEX_SHADER = /* glsl */ `
-  varying vec3 vNormal;
-  varying vec3 vViewDir;
-  varying vec3 vLocalPos;
-
+const MOON_VERTEX_SHADER = /* glsl */ `
+  uniform float uScale;
+  varying vec2 vPos;
   void main() {
-    vLocalPos = normalize(position);
-    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-    vNormal = normalize(normalMatrix * normal);
-    vViewDir = normalize(-mvPos.xyz);
-    gl_Position = projectionMatrix * mvPos;
+    vPos = position.xy * 2.0;
+    vec4 mv = modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+    mv.xy += position.xy * uScale;
+    gl_Position = projectionMatrix * mv;
   }
 `;
 
-const MOON_DISC_FRAGMENT_SHADER = /* glsl */ `
-  varying vec3 vNormal;
-  varying vec3 vViewDir;
-  varying vec3 vLocalPos;
+const MOON_FRAGMENT_SHADER = /* glsl */ `
+  varying vec2 vPos;
+  float hash(vec2 p) { return fract(sin(dot(p, vec2(41.3, 289.1))) * 43758.5453); }
+  float noise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
+  }
 
   void main() {
-    // Gentle procedural lunar maria variation
-    float m1 = sin(vLocalPos.x * 4.2 + vLocalPos.y * 3.1) * cos(vLocalPos.z * 3.7 - vLocalPos.y * 2.5);
-    float m2 = sin(vLocalPos.x * 8.5 - vLocalPos.y * 6.2 + 1.2) * 0.5;
-    float maria = smoothstep(-0.35, 0.55, m1 * 0.65 + m2 * 0.35);
+    float r = length(vPos);
+    if (r > 1.0) discard;
+    float R = 0.11;
+    float disc = smoothstep(R, R - 0.022, r);
+    vec2 s = vPos / R;
+    float maria = smoothstep(0.42, 0.72, noise(s * 1.7 + 4.0) * 0.7 + noise(s * 4.1) * 0.3);
+    vec3 surface = mix(vec3(1.0, 0.95, 0.84), vec3(0.66, 0.66, 0.66), maria * 0.7) * mix(0.66, 0.5, smoothstep(0.4, 1.0, r / R));
 
-    float ndotv = clamp(dot(normalize(vNormal), normalize(vViewDir)), 0.0, 1.0);
-    float limb = smoothstep(0.0, 0.55, ndotv);
+    float edge = 1.0 - smoothstep(0.3, 1.0, r);
+    float glow = (exp(-r * 9.0) * 0.6 + exp(-r * 3.4) * 0.16) * edge;
+    vec3 halo = mix(vec3(1.0, 0.93, 0.80), vec3(0.50, 0.66, 1.0), smoothstep(0.1, 0.5, r));
+    gl_FragColor = vec4(surface * disc + halo * glow * (1.0 - disc), clamp(disc + glow, 0.0, 1.0));
+  }
+`;
 
-    vec3 brightHighland = vec3(1.05, 0.99, 0.88);
-    vec3 softMaria = vec3(0.84, 0.82, 0.78);
-    vec3 col = mix(softMaria, brightHighland, maria) * (0.78 + 0.28 * limb);
+const RIDGE_VERTEX_SHADER = /* glsl */ `
+  varying vec3 vPos;
+  void main() {
+    vPos = position;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
 
+const RIDGE_FRAGMENT_SHADER = /* glsl */ `
+  uniform vec3 uColor;
+  uniform vec3 uMist;
+  uniform float uMistHeight;
+  uniform vec3 uFlashColor;
+  uniform float uFlashIntensity;
+  varying vec3 vPos;
+  void main() {
+    float mist = exp(-max(vPos.y, 0.0) / uMistHeight);
+    vec3 col = mix(uColor, uMist, mist * 0.55);
+    col += uFlashColor * min(uFlashIntensity, 1.0) * 0.006;
     gl_FragColor = vec4(col, 1.0);
   }
 `;
 
-// Camera-facing billboard quad with smooth radial-gradient atmospheric halo (zero disc edge)
-const MOON_HALO_VERTEX_SHADER = /* glsl */ `
-  uniform float uScale;
-  varying vec2 vUv;
+function seeded(seed: number): () => number {
+  let a = seed;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
 
-  void main() {
-    vUv = uv;
-    vec4 mvCenter = modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0);
-    mvCenter.xy += position.xy * uScale;
-    gl_Position = projectionMatrix * mvCenter;
+/** Mountain skyline: overlapping rounded peaks with finer ridge noise, as a triangle strip */
+function createRidge(seed: number, halfWidth: number, base: number, peak: number, valley: number): THREE.BufferGeometry {
+  const rand = seeded(seed);
+  const peaks = Array.from({ length: 13 }, (_, i) => ({
+    x: -halfWidth + ((i + rand() * 0.8) / 12.5) * halfWidth * 2,
+    h: base + rand() * (peak - base),
+    w: 13 + rand() * 20,
+  }));
+  const phases = Array.from({ length: 4 }, () => rand() * 20);
+  const steps = 320;
+  const vertices: number[] = [];
+  const indices: number[] = [];
+  for (let i = 0; i <= steps; i++) {
+    const x = -halfWidth + (i / steps) * halfWidth * 2;
+    let y = 0;
+    for (const p of peaks) y = Math.max(y, p.h * Math.exp(-Math.pow((x - p.x) / p.w, 2)));
+    y +=
+      Math.sin(x * 0.21 + phases[0]) * 0.5 +
+      Math.sin(x * 0.47 + phases[1]) * 0.26 +
+      Math.sin(x * 1.1 + phases[2]) * 0.12 +
+      Math.sin(x * 2.3 + phases[3]) * 0.06;
+    // Keep the middle of the bay open for the bridge and the sky
+    y *= 1 - valley * Math.exp(-Math.pow(x / 34, 2));
+    vertices.push(x, -2, 0, x, Math.max(0.3, y), 0);
+    if (i < steps) {
+      const a = i * 2;
+      indices.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+    }
   }
-`;
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+  geometry.setIndex(indices);
+  return geometry;
+}
 
-const MOON_HALO_FRAGMENT_SHADER = /* glsl */ `
-  varying vec2 vUv;
+interface LightPoint {
+  x: number;
+  y: number;
+  z: number;
+  color: string;
+  size: number;
+  gain?: number;
+}
 
-  void main() {
-    vec2 p = vUv * 2.0 - 1.0;
-    float r = length(p);
-    if (r >= 1.0) discard;
-
-    // Guaranteed smooth falloff to exact 0.0 before quad boundary
-    float edgeFade = smoothstep(1.0, 0.08, r);
-    edgeFade = edgeFade * edgeFade;
-
-    float innerCorona = exp(-r * r * 14.0) * 0.52;
-    float midGlow = exp(-r * 3.9) * 0.24;
-    float outerAura = exp(-r * 1.95) * 0.09;
-
-    vec3 warmCore = vec3(1.0, 0.94, 0.80);
-    vec3 coolMoonlight = vec3(0.52, 0.70, 1.0);
-    vec3 col =
-      warmCore * innerCorona +
-      mix(warmCore, coolMoonlight, smoothstep(0.08, 0.62, r)) * (midGlow + outerAura);
-
-    float alpha = clamp((innerCorona + midGlow + outerAura) * edgeFade, 0.0, 1.0);
-    gl_FragColor = vec4(col * edgeFade, alpha);
+function createLightGeometry(points: LightPoint[], seed: number): THREE.BufferGeometry {
+  const rand = seeded(seed);
+  const color = new THREE.Color();
+  const pos: number[] = [];
+  const col: number[] = [];
+  const size: number[] = [];
+  const phase: number[] = [];
+  const speed: number[] = [];
+  for (const p of points) {
+    pos.push(p.x, p.y, p.z);
+    color.set(p.color).multiplyScalar(p.gain ?? 1);
+    col.push(color.r, color.g, color.b);
+    size.push(p.size);
+    phase.push(rand() * Math.PI * 2);
+    speed.push(0.7 + rand() * 2.1);
   }
-`;
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('aColor', new THREE.Float32BufferAttribute(col, 3));
+  g.setAttribute('aSize', new THREE.Float32BufferAttribute(size, 1));
+  g.setAttribute('aPhase', new THREE.Float32BufferAttribute(phase, 1));
+  g.setAttribute('aSpeed', new THREE.Float32BufferAttribute(speed, 1));
+  return g;
+}
 
-const MOON_POSITION: [number, number, number] = [24, 42, -124];
+/** Main cable height: a parabola between the towers, straight-ish backstays outside them */
+function cableY(x: number): number {
+  const ax = Math.abs(x);
+  if (ax <= BRIDGE_TOWER_X) {
+    const t = ax / BRIDGE_TOWER_X;
+    return DECK_Y + 0.9 + (TOWER_TOP_Y - DECK_Y - 0.9) * t * t;
+  }
+  const t = Math.min(1, (ax - BRIDGE_TOWER_X) / 24);
+  return DECK_Y + (TOWER_TOP_Y - DECK_Y) * Math.pow(1 - t, 1.55);
+}
+
+function buildStars(): LightPoint[] {
+  const rand = seeded(77);
+  return Array.from({ length: 760 }, () => {
+    const theta = rand() * Math.PI * 2;
+    const y = 0.07 + rand() * 0.93;
+    const flat = Math.sqrt(1 - y * y);
+    const mag = rand();
+    const tint = rand();
+    return {
+      x: Math.cos(theta) * flat * 190,
+      y: y * 190,
+      z: Math.sin(theta) * flat * 190,
+      color: tint > 0.8 ? '#FFE6BF' : tint > 0.45 ? '#CFE0FF' : '#F4F7FF',
+      size: mag > 0.95 ? 5 + rand() * 1.8 : 1.6 + mag * mag * 2,
+      gain: 0.35 + mag * 0.55,
+    };
+  });
+}
+
+function buildBridgeLights(): LightPoint[] {
+  const lights: LightPoint[] = [];
+  for (let x = -BRIDGE_HALF_SPAN; x <= BRIDGE_HALF_SPAN; x += 1.55) {
+    lights.push({ x, y: DECK_Y + 0.22, z: BRIDGE_Z, color: '#FFB35C', size: 3.4, gain: 1.15 });
+  }
+  for (let x = -BRIDGE_TOWER_X - 23; x <= BRIDGE_TOWER_X + 23; x += 1.05) {
+    lights.push({ x, y: cableY(x), z: BRIDGE_Z, color: '#38BDF8', size: 3, gain: 1.1 });
+  }
+  for (const side of [-1, 1]) {
+    for (let y = DECK_Y + 1.4; y < TOWER_TOP_Y; y += 1.5) {
+      lights.push({ x: side * BRIDGE_TOWER_X, y, z: BRIDGE_Z + 0.4, color: '#FFD9A0', size: 2.8, gain: 0.8 });
+    }
+    lights.push({ x: side * BRIDGE_TOWER_X, y: TOWER_TOP_Y + 0.5, z: BRIDGE_Z, color: '#FF4D4F', size: 5, gain: 1.2 });
+  }
+  return lights;
+}
+
+/** Low, dense clusters of defocused lights along the far shore; no building shapes */
+function buildCityBokeh(): LightPoint[] {
+  const rand = seeded(2024);
+  const lights: LightPoint[] = [];
+  const clusters = [-96, -78, -62, -47, -34, -23, 25, 37, 49, 64, 80, 97];
+  for (const center of clusters) {
+    const count = 22 + Math.floor(rand() * 16);
+    const rise = 1.6 + rand() * 3.6;
+    for (let i = 0; i < count; i++) {
+      const spread = (rand() + rand() - 1) * 10;
+      const tone = rand();
+      lights.push({
+        x: center + spread,
+        y: 0.5 + Math.pow(rand(), 2.1) * rise * (1 - Math.abs(spread) / 13),
+        z: -121 - rand() * 3,
+        color: tone < 0.62 ? '#FFB35C' : tone < 0.9 ? '#CFE6FF' : '#38BDF8',
+        size: rand() > 0.9 ? 7 + rand() * 4 : 2.2 + rand() * 2.6,
+        gain: 0.35 + rand() * 0.5,
+      });
+    }
+  }
+  // Coastal road threading the waterline
+  for (let x = -115; x <= 115; x += 2.3) {
+    lights.push({ x: x + rand(), y: 0.45, z: -119, color: '#FFB35C', size: 2.4, gain: 0.5 + rand() * 0.3 });
+  }
+  return lights;
+}
+
+function createLightMaterial(twinkle: number, softness: number): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    vertexShader: LIGHT_VERTEX_SHADER,
+    fragmentShader: LIGHT_FRAGMENT_SHADER,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    uniforms: {
+      uTime: { value: 0 },
+      uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
+      uTwinkle: { value: twinkle },
+      uSoftness: { value: softness },
+    },
+  });
+}
+
+function createCoast(oceanStartZ: number) {
+  const flash = {
+    uFlashColor: { value: new THREE.Color('#ffd15c') },
+    uFlashIntensity: { value: 0 },
+  };
+  const moonDir = new THREE.Vector3(...MOON_POSITION).normalize();
+  const horizon = new THREE.Color('#1A2744');
+  const mid = new THREE.Color('#0C1730');
+
+  const sky = new THREE.ShaderMaterial({
+    vertexShader: SKY_VERTEX_SHADER,
+    fragmentShader: SKY_FRAGMENT_SHADER,
+    side: THREE.BackSide,
+    depthWrite: false,
+    uniforms: {
+      ...flash,
+      uFlashDir: { value: new THREE.Vector3(0, 0.4, -1).normalize() },
+      uMoonDir: { value: moonDir },
+      uZenith: { value: new THREE.Color('#050814') },
+      uMid: { value: mid },
+      uHorizon: { value: horizon },
+      uCityGlow: { value: new THREE.Color('#2A2438') },
+    },
+  });
+
+  const ocean = new THREE.ShaderMaterial({
+    vertexShader: OCEAN_VERTEX_SHADER,
+    fragmentShader: OCEAN_FRAGMENT_SHADER,
+    uniforms: {
+      ...flash,
+      uTime: { value: 0 },
+      uShoreZ: { value: oceanStartZ },
+      uFlashPos: { value: new THREE.Vector3(0, 21, -20) },
+      uMoonDir: { value: moonDir },
+      uDeep: { value: new THREE.Color('#081426').multiplyScalar(0.55) },
+      uSkyHorizon: { value: horizon },
+      uSkyMid: { value: mid },
+    },
+  });
+
+  const moon = new THREE.ShaderMaterial({
+    vertexShader: MOON_VERTEX_SHADER,
+    fragmentShader: MOON_FRAGMENT_SHADER,
+    transparent: true,
+    depthWrite: false,
+    uniforms: { uScale: { value: 40 } },
+  });
+
+  const ridge = (color: string, mist: string, mistHeight: number) =>
+    new THREE.ShaderMaterial({
+      vertexShader: RIDGE_VERTEX_SHADER,
+      fragmentShader: RIDGE_FRAGMENT_SHADER,
+      side: THREE.DoubleSide,
+      uniforms: {
+        ...flash,
+        uColor: { value: new THREE.Color(color) },
+        uMist: { value: new THREE.Color(mist) },
+        uMistHeight: { value: mistHeight },
+      },
+    });
+
+  return {
+    flash,
+    sky,
+    ocean,
+    moon,
+    stars: createLightMaterial(0.55, 0),
+    bridgeLights: createLightMaterial(0.12, 0),
+    cityLights: createLightMaterial(0.28, 0.6),
+    // Far to near: paler and hazier with distance
+    ridges: [
+      { z: -160, geometry: createRidge(11, 190, 15, 27, 0.35), material: ridge('#141F3A', '#232B49', 9) },
+      { z: -142, geometry: createRidge(29, 175, 8, 18, 0.55), material: ridge('#0D162B', '#1E2540', 5) },
+      { z: -127, geometry: createRidge(53, 160, 3, 10, 0.72), material: ridge('#080E1D', '#1D1E33', 2.4) },
+    ],
+    starGeometry: createLightGeometry(buildStars(), 1),
+    bridgeGeometry: createLightGeometry(buildBridgeLights(), 2),
+    cityGeometry: createLightGeometry(buildCityBokeh(), 3),
+  };
+}
+
+const SuspensionBridge: React.FC = () => {
+  const { cables, hangers } = useMemo(() => {
+    const curve: THREE.Vector3[] = [];
+    for (let x = -BRIDGE_TOWER_X - 24; x <= BRIDGE_TOWER_X + 24; x += 0.5) {
+      curve.push(new THREE.Vector3(x, cableY(x), 0));
+    }
+    const lines: number[] = [];
+    for (let x = -BRIDGE_TOWER_X - 22; x <= BRIDGE_TOWER_X + 22; x += 1.05) {
+      lines.push(x, DECK_Y, 0, x, cableY(x), 0);
+    }
+    const hangerGeometry = new THREE.BufferGeometry();
+    hangerGeometry.setAttribute('position', new THREE.Float32BufferAttribute(lines, 3));
+    return {
+      cables: new THREE.TubeGeometry(new THREE.CatmullRomCurve3(curve), 160, 0.07, 5),
+      hangers: hangerGeometry,
+    };
+  }, []);
+
+  useEffect(
+    () => () => {
+      cables.dispose();
+      hangers.dispose();
+    },
+    [cables, hangers],
+  );
+
+  const steel = '#1B2740';
+  return (
+    <group position={[0, 0, BRIDGE_Z]}>
+      <mesh position={[0, DECK_Y, 0]}>
+        <boxGeometry args={[BRIDGE_HALF_SPAN * 2, 0.32, 1.2]} />
+        <meshBasicMaterial color={steel} />
+      </mesh>
+      <mesh geometry={cables}>
+        <meshBasicMaterial color="#2C3D5E" />
+      </mesh>
+      <lineSegments geometry={hangers}>
+        <lineBasicMaterial color="#2C3D5E" transparent opacity={0.5} />
+      </lineSegments>
+      {[-1, 1].map((side) => (
+        <group key={side} position={[side * BRIDGE_TOWER_X, 0, 0]}>
+          {[-0.62, 0.62].map((x) => (
+            <mesh key={x} position={[x, TOWER_TOP_Y / 2 - 0.5, 0]}>
+              <boxGeometry args={[0.28, TOWER_TOP_Y + 1, 0.4]} />
+              <meshBasicMaterial color={steel} />
+            </mesh>
+          ))}
+          {[DECK_Y + 2.6, DECK_Y + 6.2, TOWER_TOP_Y - 0.3].map((y) => (
+            <mesh key={y} position={[0, y, 0]}>
+              <boxGeometry args={[1.4, 0.22, 0.36]} />
+              <meshBasicMaterial color={steel} />
+            </mesh>
+          ))}
+        </group>
+      ))}
+      {[-54, -45, -36, -27, 27, 36, 45, 54].map((x) => (
+        <mesh key={x} position={[x, DECK_Y / 2 - 0.4, 0]}>
+          <boxGeometry args={[0.35, DECK_Y + 0.8, 0.5]} />
+          <meshBasicMaterial color={steel} />
+        </mesh>
+      ))}
+    </group>
+  );
+};
 
 export interface KoreanNightSeaBackdropProps {
   flashIntensityRef: React.MutableRefObject<number>;
   flashColorRef: React.MutableRefObject<THREE.Color>;
+  flashPositionRef: React.MutableRefObject<THREE.Vector3>;
   oceanStartZ?: number;
 }
 
 export const KoreanNightSeaBackdrop: React.FC<KoreanNightSeaBackdropProps> = ({
   flashIntensityRef,
   flashColorRef,
+  flashPositionRef,
   oceanStartZ = -7.2,
 }) => {
-  const windowLightMeshRef = useRef<THREE.InstancedMesh>(null);
-  const bridgeLightMeshRef = useRef<THREE.InstancedMesh>(null);
+  const coast = useMemo(() => createCoast(oceanStartZ), [oceanStartZ]);
 
-  const skyMaterial = useMemo(
-    () =>
-      new THREE.ShaderMaterial({
-        vertexShader: SKY_VERTEX_SHADER,
-        fragmentShader: SKY_FRAGMENT_SHADER,
-        side: THREE.BackSide,
-        depthWrite: false,
-        uniforms: {
-          uFlashColor: { value: new THREE.Color('#ffd15c') },
-          uFlashIntensity: { value: 0 },
-        },
-      }),
-    [],
+  useEffect(
+    () => () => {
+      for (const m of [coast.sky, coast.ocean, coast.moon, coast.stars, coast.bridgeLights, coast.cityLights]) {
+        m.dispose();
+      }
+      for (const g of [coast.starGeometry, coast.bridgeGeometry, coast.cityGeometry]) g.dispose();
+      for (const r of coast.ridges) {
+        r.geometry.dispose();
+        r.material.dispose();
+      }
+    },
+    [coast],
   );
 
-  const oceanMaterial = useMemo(
-    () =>
-      new THREE.ShaderMaterial({
-        vertexShader: OCEAN_VERTEX_SHADER,
-        fragmentShader: OCEAN_FRAGMENT_SHADER,
-        uniforms: {
-          uTime: { value: 0 },
-          uOceanStartZ: { value: oceanStartZ },
-          uFlashColor: { value: new THREE.Color('#ffd15c') },
-          uFlashIntensity: { value: 0 },
-          uMoonDir: {
-            value: new THREE.Vector3(
-              MOON_POSITION[0],
-              MOON_POSITION[1],
-              MOON_POSITION[2],
-            ).normalize(),
-          },
-        },
-      }),
-    [oceanStartZ],
-  );
-
-  const starMaterial = useMemo(
-    () =>
-      new THREE.ShaderMaterial({
-        vertexShader: STARFIELD_VERTEX_SHADER,
-        fragmentShader: STARFIELD_FRAGMENT_SHADER,
-        transparent: true,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-        uniforms: {
-          uTime: { value: 0 },
-          uPixelRatio: {
-            value: typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1,
-          },
-        },
-      }),
-    [],
-  );
-
-  const moonDiscMaterial = useMemo(
-    () =>
-      new THREE.ShaderMaterial({
-        vertexShader: MOON_DISC_VERTEX_SHADER,
-        fragmentShader: MOON_DISC_FRAGMENT_SHADER,
-        toneMapped: false,
-      }),
-    [],
-  );
-
-  const moonHaloMaterial = useMemo(
-    () =>
-      new THREE.ShaderMaterial({
-        vertexShader: MOON_HALO_VERTEX_SHADER,
-        fragmentShader: MOON_HALO_FRAGMENT_SHADER,
-        transparent: true,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-        toneMapped: false,
-        uniforms: {
-          uScale: { value: 26.0 },
-        },
-      }),
-    [],
-  );
-
-  // Soft circular starry night dome with varied magnitudes & twinkle phases
-  const starGeo = useMemo(() => {
-    const count = 720;
-    const positions = new Float32Array(count * 3);
-    const colors = new Float32Array(count * 3);
-    const sizes = new Float32Array(count);
-    const phases = new Float32Array(count);
-    const speeds = new Float32Array(count);
-
-    for (let i = 0; i < count; i++) {
-      const theta = Math.random() * Math.PI * 2;
-      const phi = Math.acos(0.05 + Math.random() * 0.95);
-      const r = 165;
-      positions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
-      positions[i * 3 + 1] = r * Math.cos(phi);
-      positions[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
-
-      const tint = Math.random();
-      if (tint > 0.78) {
-        colors[i * 3] = 1.0;
-        colors[i * 3 + 1] = 0.91;
-        colors[i * 3 + 2] = 0.74;
-      } else if (tint > 0.48) {
-        colors[i * 3] = 0.74;
-        colors[i * 3 + 1] = 0.86;
-        colors[i * 3 + 2] = 1.0;
-      } else {
-        colors[i * 3] = 0.94;
-        colors[i * 3 + 1] = 0.96;
-        colors[i * 3 + 2] = 1.0;
-      }
-
-      // Realistic magnitude distribution: mostly delicate pinpoints, a few brighter hero stars
-      const mag = Math.random();
-      sizes[i] = mag > 0.93 ? 4.4 + Math.random() * 2.1 : 1.9 + Math.pow(mag, 2.0) * 2.4;
-      phases[i] = Math.random() * Math.PI * 2;
-      speeds[i] = 0.85 + Math.random() * 1.9;
-    }
-
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    g.setAttribute('aColor', new THREE.BufferAttribute(colors, 3));
-    g.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
-    g.setAttribute('aPhase', new THREE.BufferAttribute(phases, 1));
-    g.setAttribute('aSpeed', new THREE.BufferAttribute(speeds, 1));
-    return g;
-  }, []);
-
-  // Distant Korean coastal city silhouette buildings (like Busan Haeundae / Marine City)
-  const skylineData = useMemo(() => {
-    const buildings: { x: number; z: number; w: number; h: number; d: number }[] = [];
-    const windows: { x: number; y: number; z: number; warm: boolean; phase: number }[] = [];
-
-    // Left & right coastal clusters visible in both portrait & desktop while keeping center bay open
-    for (let i = 0; i < 46; i++) {
-      const side = i < 23 ? -1 : 1;
-      const idx = i < 23 ? i : i - 23;
-      const baseX = side * (18.5 + idx * 4.4 + ((i * 19) % 5) * 0.55);
-      const z = -128 - ((i * 13) % 18);
-      const w = 2.6 + ((i * 7) % 4) * 0.85;
-      // Gently rise from waterfront inner towers to tall Haeundae high-rises
-      const edgeScale = idx < 2 ? 0.62 + idx * 0.18 : 1.0;
-      const h = (5.0 + Math.pow(((i * 17) % 11) / 10, 1.35) * 18.0) * edgeScale;
-      const d = 3.2;
-      buildings.push({ x: baseX, z, w, h, d });
-
-      const rows = Math.min(8, Math.floor(h / 2.2));
-      for (let r = 0; r < rows; r++) {
-        for (let c = 0; c < 2; c++) {
-          if (((i * 31 + r * 13 + c * 7) % 5) === 0) continue;
-          windows.push({
-            x: baseX + (c === 0 ? -w * 0.22 : w * 0.22),
-            y: 1.8 + r * 2.1,
-            z: z + d * 0.52,
-            warm: (i + r + c) % 3 !== 0,
-            phase: (i * 1.7 + r * 0.9) % 6.28,
-          });
-        }
-      }
-    }
-
-    // Coastal suspension bridge lights (Gwangan-daegyo silhouette spanning the bay)
-    const bridgeLights: { x: number; y: number; z: number; isTower: boolean }[] = [];
-    for (let i = 0; i <= 48; i++) {
-      const t = i / 48; // 0..1 across x in [-56, 56]
-      const x = -56 + t * 112;
-      const z = -114;
-      // Road deck
-      bridgeLights.push({ x, y: 2.35, z, isTower: false });
-
-      // Twin suspension catenary cables peaking at x = -18 and x = 18
-      const dLeft = Math.abs(x + 18);
-      const dRight = Math.abs(x - 18);
-      let cableY = 2.5;
-      if (x >= -18 && x <= 18) {
-        const u = x / 18;
-        cableY = 3.2 + u * u * 7.2;
-      } else {
-        const d = Math.min(dLeft, dRight);
-        cableY = Math.max(2.6, 10.4 - d * 0.25);
-      }
-      if (i % 2 === 0) {
-        bridgeLights.push({ x, y: cableY, z, isTower: false });
-      }
-    }
-    // Bridge towers
-    for (const tx of [-18, 18]) {
-      for (let ty = 3.0; ty <= 11.2; ty += 1.35) {
-        bridgeLights.push({ x: tx, y: ty, z: -114, isTower: true });
-      }
-    }
-
-    return { buildings, windows, bridgeLights };
-  }, []);
-
-  // Populate static instanced transforms for window lights & bridge lights
-  useEffect(() => {
-    const dummy = new THREE.Object3D();
-    const col = new THREE.Color();
-
-    if (windowLightMeshRef.current) {
-      skylineData.windows.forEach((w, idx) => {
-        dummy.position.set(w.x, w.y, w.z);
-        dummy.scale.set(0.55, 0.36, 0.1);
-        dummy.updateMatrix();
-        windowLightMeshRef.current!.setMatrixAt(idx, dummy.matrix);
-        col.set(w.warm ? '#ffcf86' : '#cbe4ff');
-        windowLightMeshRef.current!.setColorAt(idx, col);
-      });
-      windowLightMeshRef.current.instanceMatrix.needsUpdate = true;
-      if (windowLightMeshRef.current.instanceColor) {
-        windowLightMeshRef.current.instanceColor.needsUpdate = true;
-      }
-    }
-
-    if (bridgeLightMeshRef.current) {
-      skylineData.bridgeLights.forEach((b, idx) => {
-        dummy.position.set(b.x, b.y, b.z);
-        dummy.scale.set(b.isTower ? 0.42 : 0.32, b.isTower ? 0.55 : 0.24, 0.24);
-        dummy.updateMatrix();
-        bridgeLightMeshRef.current!.setMatrixAt(idx, dummy.matrix);
-        col.set(b.isTower ? '#ffd588' : '#9ed4ff');
-        bridgeLightMeshRef.current!.setColorAt(idx, col);
-      });
-      bridgeLightMeshRef.current.instanceMatrix.needsUpdate = true;
-      if (bridgeLightMeshRef.current.instanceColor) {
-        bridgeLightMeshRef.current.instanceColor.needsUpdate = true;
-      }
-    }
-  }, [skylineData]);
-
-  useEffect(() => {
-    return () => {
-      skyMaterial.dispose();
-      oceanMaterial.dispose();
-      starMaterial.dispose();
-      moonDiscMaterial.dispose();
-      moonHaloMaterial.dispose();
-      starGeo.dispose();
-    };
-  }, [skyMaterial, oceanMaterial, starMaterial, moonDiscMaterial, moonHaloMaterial, starGeo]);
-
-  useFrame((state) => {
-    const t = state.clock.elapsedTime;
-    oceanMaterial.uniforms.uTime.value = t;
-    oceanMaterial.uniforms.uFlashIntensity.value = flashIntensityRef.current;
-    oceanMaterial.uniforms.uFlashColor.value.copy(flashColorRef.current);
-
-    skyMaterial.uniforms.uFlashIntensity.value = flashIntensityRef.current;
-    skyMaterial.uniforms.uFlashColor.value.copy(flashColorRef.current);
-
-    starMaterial.uniforms.uTime.value = t;
+  useFrame(({ clock, camera }) => {
+    const t = clock.elapsedTime;
+    // Every material shares these two uniform objects
+    coast.flash.uFlashIntensity.value = flashIntensityRef.current;
+    coast.flash.uFlashColor.value.copy(flashColorRef.current);
+    coast.ocean.uniforms.uTime.value = t;
+    coast.ocean.uniforms.uFlashPos.value.copy(flashPositionRef.current);
+    coast.sky.uniforms.uFlashDir.value.copy(flashPositionRef.current).sub(camera.position).normalize();
+    coast.stars.uniforms.uTime.value = t;
+    coast.bridgeLights.uniforms.uTime.value = t;
+    coast.cityLights.uniforms.uTime.value = t;
   });
 
   return (
     <group>
-      {/* Deep Midnight Navy-Indigo Night Sky Dome */}
-      <mesh material={skyMaterial} scale={[220, 220, 220]}>
-        <sphereGeometry args={[1, 32, 24]} />
+      <mesh material={coast.sky} scale={220} renderOrder={-3}>
+        <sphereGeometry args={[1, 48, 32]} />
+      </mesh>
+      <points geometry={coast.starGeometry} material={coast.stars} />
+
+      <mesh position={MOON_POSITION} material={coast.moon} frustumCulled={false}>
+        <planeGeometry args={[1, 1]} />
       </mesh>
 
-      {/* Soft Circular Twinkling Starfield */}
-      <points geometry={starGeo} material={starMaterial} />
+      {coast.ridges.map((r) => (
+        <mesh key={r.z} geometry={r.geometry} material={r.material} position={[0, 0, r.z]} />
+      ))}
 
-      {/* Photorealistic Luminous Moon + Smooth Radial-Gradient Atmospheric Halo */}
-      <group position={MOON_POSITION}>
-        <mesh material={moonDiscMaterial}>
-          <sphereGeometry args={[2.75, 32, 32]} />
-        </mesh>
-        <mesh material={moonHaloMaterial} renderOrder={0} frustumCulled={false}>
-          <planeGeometry args={[1, 1]} />
-        </mesh>
-      </group>
-
-      {/* Animated Custom-GLSL Korean Night Sea */}
-      <mesh
-        rotation={[-Math.PI / 2, 0, 0]}
-        position={[0, -0.08, oceanStartZ - 88]}
-        material={oceanMaterial}
-      >
-        <planeGeometry args={[360, 180, 72, 72]} />
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.05, oceanStartZ - 89]} material={coast.ocean}>
+        <planeGeometry args={[400, 182, 90, 90]} />
       </mesh>
 
-      {/* Distant Korean Coastal Skyline Silhouettes */}
-      <group>
-        {skylineData.buildings.map((b, idx) => (
-          <mesh key={idx} position={[b.x, b.h / 2 - 0.5, b.z]}>
-            <boxGeometry args={[b.w, b.h, b.d]} />
-            <meshBasicMaterial color="#050914" />
-          </mesh>
-        ))}
-
-        {/* Twinkling city window lights */}
-        <instancedMesh
-          ref={windowLightMeshRef}
-          args={[undefined, undefined, skylineData.windows.length]}
-        >
-          <planeGeometry args={[1, 1]} />
-          <meshBasicMaterial toneMapped={false} transparent opacity={0.82} />
-        </instancedMesh>
-
-        {/* Distant Coastal Bridge Lights */}
-        <instancedMesh
-          ref={bridgeLightMeshRef}
-          args={[undefined, undefined, skylineData.bridgeLights.length]}
-        >
-          <boxGeometry args={[1, 1, 1]} />
-          <meshBasicMaterial toneMapped={false} transparent opacity={0.78} />
-        </instancedMesh>
-      </group>
+      <SuspensionBridge />
+      <points geometry={coast.cityGeometry} material={coast.cityLights} />
+      <points geometry={coast.bridgeGeometry} material={coast.bridgeLights} />
     </group>
   );
 };

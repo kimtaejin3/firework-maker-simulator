@@ -55,20 +55,22 @@ function generateId(): string {
   return `fw-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 }
 
+const KRAFT_TEMPLATE = PACKAGING_TEMPLATES[0];
+
 export function createDefaultProduct(collectionNumber = '#001'): FireworkProduct {
   const now = new Date().toISOString();
   return {
     id: generateId(),
     collectionNumber,
-    name: '2027 GOLDEN NIGHT',
-    brandName: 'TAESUN FIREWORKS',
-    description: '밤바다를 수놓는 황금빛 불꽃',
-    seriesName: 'SIGNATURE EDITION',
-    creatorName: '공방 장인',
+    name: '',
+    brandName: '',
+    description: '',
+    seriesName: '',
+    creatorName: '',
     fireworkType: 'rocket',
     sizePreset: 'standard',
-    surfaceFinish: 'matte',
-    baseColor: '#182442',
+    surfaceFinish: 'kraft',
+    baseColor: KRAFT_TEMPLATE.backgroundColor,
     virtualMaterialIds: ['golden-sparkle', 'twinkle-powder'],
     colors: ['#ffd15c', '#ff6ec7', '#3b9eff'],
     pattern: 'star',
@@ -84,34 +86,14 @@ export function createDefaultProduct(collectionNumber = '#001'): FireworkProduct
       randomSeed: 2027,
     },
     packagingDesign: {
-      templateId: 'new-year',
-      backgroundColor: '#101d3b',
-      secondaryColor: '#f5c451',
-      patternId: 'sunburst',
-      productName: '2027 GOLDEN NIGHT',
-      brandName: 'TAESUN FIREWORKS',
-      fontFamily: '"Noto Serif KR", Georgia, serif',
-      logoText: 'HAPPY 2027',
-      stickers: [
-        {
-          id: 'default-star-1',
-          emoji: '★',
-          label: '황금 별',
-          x: 0.34,
-          y: 0.25,
-          scale: 0.9,
-          rotation: -8,
-        },
-        {
-          id: 'default-spark-2',
-          emoji: '✦',
-          label: '빛나는 섬광',
-          x: 0.66,
-          y: 0.25,
-          scale: 0.85,
-          rotation: 12,
-        },
-      ],
+      templateId: KRAFT_TEMPLATE.id,
+      backgroundColor: KRAFT_TEMPLATE.backgroundColor,
+      secondaryColor: KRAFT_TEMPLATE.secondaryColor,
+      patternId: KRAFT_TEMPLATE.patternId,
+      productName: '',
+      brandName: '',
+      fontFamily: KRAFT_TEMPLATE.fontFamily,
+      stickers: [],
       customImage: null,
     },
     thumbnail: null,
@@ -277,11 +259,16 @@ export const useFireworkStore = create<FireworkStore>((set, get) => ({
       },
     })),
 
+  // The base colour is the colour of the paper stock, so it drives the wrapper background too
   setBaseColor: (baseColor) =>
     set((state) => ({
       currentProduct: {
         ...state.currentProduct,
         baseColor,
+        packagingDesign: {
+          ...state.currentProduct.packagingDesign,
+          backgroundColor: baseColor,
+        },
         updatedAt: new Date().toISOString(),
       },
     })),
@@ -432,7 +419,6 @@ export const useFireworkStore = create<FireworkStore>((set, get) => ({
           secondaryColor: tpl.secondaryColor,
           patternId: tpl.patternId,
           fontFamily: tpl.fontFamily,
-          logoText: tpl.suggestedLogo,
         },
         updatedAt: new Date().toISOString(),
       },
@@ -650,10 +636,12 @@ export const useFireworkStore = create<FireworkStore>((set, get) => ({
       ...structuredClone(found),
       id: generateId(),
       collectionNumber: getNextCollectionNumber(state.collection),
-      name: `${found.name} COPY`,
+      name: found.name ? `${found.name} 사본` : '',
       packagingDesign: {
         ...structuredClone(found.packagingDesign),
-        productName: `${found.packagingDesign.productName} COPY`,
+        productName: found.packagingDesign.productName
+          ? `${found.packagingDesign.productName} 사본`
+          : '',
       },
       createdAt: now,
       updatedAt: now,

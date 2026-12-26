@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ThreeEvent, useFrame, useThree } from '@react-three/fiber';
-import { Bloom, EffectComposer } from '@react-three/postprocessing';
+import { Bloom, EffectComposer, ToneMapping } from '@react-three/postprocessing';
+import { ToneMappingMode } from 'postprocessing';
 import * as THREE from 'three';
 import {
   ArrowLeft,
@@ -9,43 +10,40 @@ import {
   PenTool,
   SlidersHorizontal,
 } from 'lucide-react';
-import { FireworkModel3D } from '../components/FireworkModel3D';
+import { FireworkModel3D, getFireworkSize } from '../components/FireworkModel3D';
 import { MiniFireworkPreview } from '../fireworks/FireworkEngine';
-import { WorkshopEnvironment3D } from './WorkshopEnvironment3D';
+import {
+  MAT_TOP_Y,
+  MaterialJarModel,
+  WorkshopEnvironment3D,
+  getJarPositions,
+} from './WorkshopEnvironment3D';
 import { CustomPatternDrawer } from '../components/CustomPatternDrawer';
 import {
   FIREWORK_COLORS,
   FIREWORK_PATTERNS,
+  FIREWORK_TYPE_INFO,
+  FIREWORK_TYPE_ORDER,
   VIRTUAL_MATERIALS,
   isRainbowColor,
 } from '../data/catalog';
 import { useFireworkStore } from '../store/useFireworkStore';
+import { getSmokePuffTexture } from '../utils/proceduralTextures';
 import { soundEngine } from '../audio/soundEngine';
 import type {
-  FireworkType,
   SizePreset,
   SurfaceFinish,
   VirtualMaterialId,
   WorkshopStep,
 } from '../types/firework';
 
-// Positions of the 6 glowing virtual material jars along the left & right workbench edges
-const JAR_POSITIONS: [number, number, number][] = [
-  [-1.38, 0.14, 0.56],
-  [-1.56, 0.14, 0.04],
-  [-1.34, 0.14, -0.48],
-  [1.38, 0.14, 0.56],
-  [1.56, 0.14, 0.04],
-  [1.34, 0.14, -0.48],
-];
-
 const BASE_COLOR_SWATCHES = [
-  '#182442',
-  '#9e1922',
-  '#d4a84b',
-  '#1a4a44',
-  '#14151c',
-  '#f3e5c8',
+  { hex: '#C8A87E', name: '크라프트' },
+  { hex: '#F3EFE6', name: '미색' },
+  { hex: '#B81D24', name: '진홍' },
+  { hex: '#10203D', name: '남색' },
+  { hex: '#14452F', name: '짙은 초록' },
+  { hex: '#121316', name: '검정' },
 ];
 
 export interface PourEvent {
@@ -55,7 +53,11 @@ export interface PourEvent {
 }
 
 // 3D glowing swirl particle arc pouring from a tapped jar into the center firework
-const MaterialPourSwirl: React.FC<{ pour: PourEvent | null }> = ({ pour }) => {
+const MaterialPourSwirl: React.FC<{
+  pour: PourEvent | null;
+  jars: [number, number, number][];
+  targetY: number;
+}> = ({ pour, jars, targetY }) => {
   const count = 42;
   const pointsRef = useRef<THREE.Points>(null);
   const progressRef = useRef(1.2);
@@ -75,10 +77,12 @@ const MaterialPourSwirl: React.FC<{ pour: PourEvent | null }> = ({ pour }) => {
 
   useEffect(() => {
     if (!pour) return;
-    const jp = JAR_POSITIONS[pour.jarIndex] ?? JAR_POSITIONS[0];
-    startPosRef.current.set(jp[0], jp[1] + 0.18, jp[2]);
+    const jp = jars[pour.jarIndex] ?? jars[0];
+    startPosRef.current.set(jp[0], jp[1] + 0.32, jp[2]);
     activeColorRef.current.set(pour.color);
     progressRef.current = 0;
+    // Only a new pour restarts the arc, not a layout change
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pour]);
 
   useFrame((_, delta) => {
@@ -98,11 +102,11 @@ const MaterialPourSwirl: React.FC<{ pour: PourEvent | null }> = ({ pour }) => {
     for (let i = 0; i < count; i++) {
       const lag = (i / count) * 0.42;
       const t = Math.max(0, Math.min(1, p - lag));
-      // Parabolic swirl arc from jar mouth to firework center (0, 0.9, 0)
+      // Parabolic swirl arc from jar mouth to firework center
       const swirlAngle = t * Math.PI * 5 + i * 0.4;
-      const swirlR = Math.sin(t * Math.PI) * 0.22;
+      const swirlR = Math.sin(t * Math.PI) * 0.12;
       const x = THREE.MathUtils.lerp(sx, 0, t) + Math.cos(swirlAngle) * swirlR;
-      const y = THREE.MathUtils.lerp(sy, 0.92, t) + Math.sin(t * Math.PI) * 0.78;
+      const y = THREE.MathUtils.lerp(sy, targetY, t) + Math.sin(t * Math.PI) * 0.45;
       const z = THREE.MathUtils.lerp(sz, 0, t) + Math.sin(swirlAngle) * swirlR;
       positions[i * 3] = x;
       positions[i * 3 + 1] = y;
@@ -117,7 +121,8 @@ const MaterialPourSwirl: React.FC<{ pour: PourEvent | null }> = ({ pour }) => {
   return (
     <points ref={pointsRef} geometry={geometry} visible={false}>
       <pointsMaterial
-        size={0.075}
+        size={0.028}
+        map={getSmokePuffTexture()}
         transparent
         opacity={0.95}
         depthWrite={false}
@@ -150,9 +155,9 @@ const MaterialJar3D: React.FC<MaterialJar3DProps> = ({
   useFrame((state) => {
     if (!groupRef.current) return;
     const t = state.clock.elapsedTime;
-    const targetY = position[1] + (selected ? 0.08 + Math.sin(t * 2.6 + index) * 0.025 : hovered ? 0.04 : 0);
+    const targetY = position[1] + (selected ? 0.03 + Math.sin(t * 2.2 + index) * 0.01 : hovered ? 0.015 : 0);
     groupRef.current.position.y = THREE.MathUtils.lerp(groupRef.current.position.y, targetY, 0.14);
-    const targetScale = selected ? 1.12 : hovered ? 1.06 : 1.0;
+    const targetScale = selected ? 1.08 : hovered ? 1.04 : 1.0;
     groupRef.current.scale.setScalar(
       THREE.MathUtils.lerp(groupRef.current.scale.x, targetScale, 0.14),
     );
@@ -187,37 +192,14 @@ const MaterialJar3D: React.FC<MaterialJar3DProps> = ({
       onPointerDown={handlePointerDown}
       onPointerUp={handlePointerUp}
     >
-      {/* Glass Jar Outer Shell */}
-      <mesh castShadow receiveShadow>
-        <cylinderGeometry args={[0.105, 0.115, 0.28, 22]} />
-        <meshPhysicalMaterial
-          color="#ffffff"
-          roughness={0.14}
-          metalness={0.05}
-          transparent
-          opacity={0.42}
-        />
+      <MaterialJarModel color={color} glow={selected ? 0.9 : hovered ? 0.5 : 0.25} />
+      {/* Finger-sized invisible hit area */}
+      <mesh position={[0, 0.17, 0]} visible={false}>
+        <cylinderGeometry args={[0.16, 0.16, 0.42, 12]} />
       </mesh>
-      {/* Glowing Virtual Material Dust Inside */}
-      <mesh position={[0, -0.025, 0]}>
-        <cylinderGeometry args={[0.085, 0.095, 0.19, 20]} />
-        <meshStandardMaterial
-          color={color}
-          emissive={color}
-          emissiveIntensity={selected ? 2.1 : 1.1}
-          roughness={0.28}
-          toneMapped={false}
-        />
-      </mesh>
-      {/* Cork Stopper */}
-      <mesh position={[0, 0.165, 0]} castShadow>
-        <cylinderGeometry args={[0.072, 0.08, 0.065, 18]} />
-        <meshStandardMaterial color="#9c7248" roughness={0.86} />
-      </mesh>
-      {/* Selection Luminous Base Ring */}
       {selected && (
-        <mesh position={[0, -0.132, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-          <ringGeometry args={[0.135, 0.165, 28]} />
+        <mesh position={[0, 0.004, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+          <ringGeometry args={[0.118, 0.13, 48]} />
           <meshBasicMaterial color={color} transparent opacity={0.9} toneMapped={false} />
         </mesh>
       )}
@@ -245,13 +227,26 @@ export const WorkshopScene3D: React.FC<WorkshopScene3DProps> = ({
   const velocityRef = useRef(0);
 
   const isPortrait = size.height > size.width;
+  const jarPositions = getJarPositions(isPortrait);
+  const { height, radius } = getFireworkSize(product.fireworkType, product.sizePreset);
 
   useFrame((_, delta) => {
-    // Responsive framing: portrait zooms out slightly so 3D jars + firework + preview all shine
-    const baseZ = isPortrait ? 4.35 : 3.45;
-    const targetZ = workshopStep === 'design' ? baseZ + 0.35 : workshopStep === 'materials' ? baseZ + 0.18 : baseZ;
-    const targetY = workshopStep === 'design' ? 1.56 : 1.38;
-    const lookY = workshopStep === 'design' ? 1.18 : 0.72;
+    // Frame whatever is on the bench: the model, plus headroom for the live preview
+    const isDesign = workshopStep === 'design';
+    const headroom = !isDesign ? 0 : product.fireworkType === 'sparkler' ? 0.3 : 1;
+    const subject = height + headroom;
+    const jarsWidth = isPortrait ? 0.95 : workshopStep === 'materials' ? 1.75 : 1.2;
+    const aspect = size.width / size.height;
+    const halfFov = Math.tan(THREE.MathUtils.degToRad(23));
+    const targetZ = Math.max(
+      (subject * 0.72) / halfFov,
+      workshopStep === 'materials' || !isPortrait ? jarsWidth / (halfFov * aspect) - 0.45 : 0,
+      (radius * 1.5) / (halfFov * aspect),
+      1.9,
+    ) + 0.25;
+    // Look below the middle of the subject so it clears the dock
+    const lookY = subject * 0.5 - targetZ * halfFov * (isPortrait ? 0.16 : 0.14);
+    const targetY = lookY + targetZ * (isDesign ? 0.16 : 0.24);
 
     camera.position.x = THREE.MathUtils.lerp(camera.position.x, 0, 0.08);
     camera.position.y = THREE.MathUtils.lerp(camera.position.y, targetY, 0.08);
@@ -297,15 +292,15 @@ export const WorkshopScene3D: React.FC<WorkshopScene3DProps> = ({
 
   return (
     <group>
-      <WorkshopEnvironment3D />
+      <WorkshopEnvironment3D showJars={false} />
 
       {/* Center Interactive Firework on Workbench */}
       <group
         ref={rotatableRef}
-        position={[0, 0.01, 0.08]}
+        position={[0, MAT_TOP_Y, 0]}
         onPointerDown={handleModelPointerDown}
       >
-        <FireworkModel3D product={product} wrapProgress={1} showMaterialShimmer />
+        <FireworkModel3D product={product} wrapProgress={1} showMaterialShimmer showStand />
       </group>
 
       {/* 6 Direct 3D Virtual Material Jars along workbench left/right */}
@@ -313,7 +308,7 @@ export const WorkshopScene3D: React.FC<WorkshopScene3DProps> = ({
         <MaterialJar3D
           key={mat.id}
           index={idx}
-          position={JAR_POSITIONS[idx]}
+          position={jarPositions[idx]}
           color={mat.color}
           selected={product.virtualMaterialIds.includes(mat.id)}
           onSelect={() => onTriggerMaterial(mat.id, idx)}
@@ -321,24 +316,21 @@ export const WorkshopScene3D: React.FC<WorkshopScene3DProps> = ({
       ))}
 
       {/* Glowing Particle Swirl pouring from jar into firework */}
-      <MaterialPourSwirl pour={pourEvent} />
+      <MaterialPourSwirl pour={pourEvent} jars={jarPositions} targetY={height * 0.6} />
 
       {/* Floating Live 3D Firework Preview right above firework during 'design' step */}
       {workshopStep === 'design' && (
-        <MiniFireworkPreview
-          product={product}
-          position={[0, 2.22, -0.35]}
-          scale={0.048}
-        />
+        <MiniFireworkPreview product={product} position={[0, MAT_TOP_Y, 0]} />
       )}
 
       <EffectComposer multisampling={0}>
         <Bloom
           mipmapBlur
-          luminanceThreshold={0.78}
-          intensity={qualityTier === 'low' ? 0.55 : 0.85}
+          luminanceThreshold={1.05}
+          intensity={qualityTier === 'low' ? 0.4 : 0.6}
           radius={0.6}
         />
+        <ToneMapping mode={ToneMappingMode.ACES_FILMIC} />
       </EffectComposer>
     </group>
   );
@@ -412,7 +404,7 @@ export const WorkshopOverlay: React.FC<WorkshopOverlayProps> = ({ onTriggerMater
           <button
             type="button"
             onClick={goPackaging}
-            className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full bg-amber-400/95 px-4 py-2 text-xs font-semibold text-stone-950 shadow-[0_0_20px_rgba(251,191,36,0.35)] transition hover:bg-amber-300 active:scale-95"
+            className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full bg-spark px-4 py-2 text-xs font-semibold text-stone-950 shadow-[0_0_20px_rgba(251,191,36,0.35)] transition hover:brightness-110 active:scale-95"
           >
             포장하기
             <ArrowRight className="h-3.5 w-3.5" />
@@ -470,7 +462,7 @@ export const WorkshopOverlay: React.FC<WorkshopOverlayProps> = ({ onTriggerMater
                       }}
                       className={`rounded-full px-3.5 py-1 text-xs font-medium transition ${
                         active
-                          ? 'bg-amber-400 text-stone-950 shadow-sm'
+                          ? 'bg-spark text-stone-950 shadow-sm'
                           : 'text-stone-300 hover:text-white'
                       }`}
                     >
@@ -498,7 +490,7 @@ export const WorkshopOverlay: React.FC<WorkshopOverlayProps> = ({ onTriggerMater
                 </button>
               ) : (
                 <span className="pr-1 text-[11px] text-stone-400">
-                  {workshopStep === 'materials' ? '유리병 탭으로 재료 투입' : '드래그로 360° 회전'}
+                  {workshopStep === 'materials' ? '유리병을 탭해 가상 재료 담기' : '드래그로 360° 회전'}
                 </span>
               )}
             </div>
@@ -506,34 +498,35 @@ export const WorkshopOverlay: React.FC<WorkshopOverlayProps> = ({ onTriggerMater
             {/* SUB-STEP 1: BODY */}
             {workshopStep === 'body' && (
               <div className="flex flex-col gap-2">
-                <div className="flex items-center justify-between gap-2">
-                  {/* 3 Firework Type Pills */}
-                  <div className="flex items-center gap-1">
-                    {([
-                      { id: 'rocket', label: '로켓형' },
-                      { id: 'fountain', label: '분수형' },
-                      { id: 'grand', label: '대형' },
-                    ] as { id: FireworkType; label: string }[]).map((t) => (
+                {/* Six firework types in one thumb-scrollable strip */}
+                <div className="-mx-2.5 flex items-center gap-1.5 overflow-x-auto px-2.5 no-scrollbar">
+                  {FIREWORK_TYPE_ORDER.map((type) => {
+                    const active = product.fireworkType === type;
+                    return (
                       <button
-                        key={t.id}
+                        key={type}
                         type="button"
-                        onClick={() => {
+                        aria-pressed={active}
+                        onClick={(e) => {
                           soundEngine.playWoodPlace();
-                          setFireworkType(t.id);
+                          setFireworkType(type);
+                          e.currentTarget.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
                         }}
-                        className={`rounded-full px-3 py-1 text-xs font-medium transition ${
-                          product.fireworkType === t.id
-                            ? 'bg-white text-stone-950'
-                            : 'bg-white/10 text-stone-300 hover:bg-white/15'
+                        className={`h-11 shrink-0 rounded-full px-2.5 text-[13px] font-semibold transition active:scale-95 ${
+                          active
+                            ? 'bg-spark text-stone-950'
+                            : 'bg-black/25 text-ink hover:bg-black/35'
                         }`}
                       >
-                        {t.label}
+                        {FIREWORK_TYPE_INFO[type].name}
                       </button>
-                    ))}
-                  </div>
+                    );
+                  })}
+                </div>
 
-                  {/* Size 소/중/대 */}
-                  <div className="flex items-center gap-1">
+                {/* Finish & Base Color Row */}
+                <div className="-mx-2.5 flex items-center gap-3 overflow-x-auto px-2.5 no-scrollbar">
+                  <div className="flex shrink-0 items-center gap-1">
                     {([
                       { id: 'compact', label: '소' },
                       { id: 'standard', label: '중' },
@@ -542,24 +535,23 @@ export const WorkshopOverlay: React.FC<WorkshopOverlayProps> = ({ onTriggerMater
                       <button
                         key={sz.id}
                         type="button"
+                        aria-label={`크기 ${sz.label}`}
+                        aria-pressed={product.sizePreset === sz.id}
                         onClick={() => {
                           soundEngine.playClick();
                           setSizePreset(sz.id);
                         }}
-                        className={`flex h-7 w-7 items-center justify-center rounded-full text-[11px] font-medium transition ${
+                        className={`flex h-8 w-8 items-center justify-center rounded-full text-[11px] font-medium transition ${
                           product.sizePreset === sz.id
-                            ? 'bg-amber-300/90 text-stone-950'
-                            : 'bg-white/10 text-stone-300 hover:bg-white/15'
+                            ? 'bg-white/85 text-stone-950'
+                            : 'bg-black/25 text-ink hover:bg-black/35'
                         }`}
                       >
                         {sz.label}
                       </button>
                     ))}
                   </div>
-                </div>
 
-                {/* Finish & Base Color Row */}
-                <div className="flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
                   <div className="flex shrink-0 items-center gap-1">
                     {([
                       { id: 'kraft', label: '크라프트' },
@@ -574,7 +566,7 @@ export const WorkshopOverlay: React.FC<WorkshopOverlayProps> = ({ onTriggerMater
                           soundEngine.playClick();
                           setSurfaceFinish(f.id);
                         }}
-                        className={`rounded-full px-2.5 py-1 text-[11px] transition ${
+                        className={`h-8 rounded-full px-3 text-[11px] transition ${
                           product.surfaceFinish === f.id
                             ? 'border border-amber-300/60 bg-amber-400/20 text-amber-200'
                             : 'bg-white/5 text-stone-300 hover:bg-white/15'
@@ -586,17 +578,18 @@ export const WorkshopOverlay: React.FC<WorkshopOverlayProps> = ({ onTriggerMater
                   </div>
 
                   <div className="flex shrink-0 items-center gap-1.5 pl-1">
-                    {BASE_COLOR_SWATCHES.map((hex) => (
+                    {BASE_COLOR_SWATCHES.map(({ hex, name }) => (
                       <button
                         key={hex}
                         type="button"
-                        aria-label={`기본 색상 ${hex}`}
+                        aria-label={`종이 색상 ${name}`}
+                        title={name}
                         onClick={() => {
                           soundEngine.playClick();
                           setBaseColor(hex);
                         }}
                         style={{ backgroundColor: hex }}
-                        className={`h-5 w-5 rounded-full border transition ${
+                        className={`h-7 w-7 rounded-full border transition ${
                           product.baseColor === hex
                             ? 'scale-110 border-amber-300 ring-2 ring-amber-300/50'
                             : 'border-white/25'
@@ -618,7 +611,7 @@ export const WorkshopOverlay: React.FC<WorkshopOverlayProps> = ({ onTriggerMater
                       key={mat.id}
                       type="button"
                       onClick={() => onTriggerMaterial(mat.id, idx)}
-                      className={`flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition active:scale-95 ${
+                      className={`flex h-11 shrink-0 items-center gap-1.5 rounded-full border px-3.5 text-xs font-medium transition active:scale-95 ${
                         selected
                           ? 'border-amber-300/60 bg-white/15 text-white shadow-[0_0_12px_rgba(255,209,102,0.2)]'
                           : 'border-white/10 bg-white/5 text-stone-300 hover:bg-white/10'
@@ -695,7 +688,7 @@ export const WorkshopOverlay: React.FC<WorkshopOverlayProps> = ({ onTriggerMater
                         }}
                         className={`flex shrink-0 items-center gap-1 rounded-full px-3 py-1.5 text-xs font-medium transition active:scale-95 ${
                           active
-                            ? 'bg-amber-400 text-stone-950'
+                            ? 'bg-spark text-stone-950'
                             : 'bg-white/10 text-stone-200 hover:bg-white/15'
                         }`}
                       >
