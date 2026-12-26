@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
-import { Bloom, EffectComposer } from '@react-three/postprocessing';
+import { Bloom, EffectComposer, ToneMapping } from '@react-three/postprocessing';
+import { ToneMappingMode } from 'postprocessing';
 import * as THREE from 'three';
 import {
   ArrowLeft,
@@ -13,8 +14,8 @@ import {
   Type,
   X,
 } from 'lucide-react';
-import { FireworkModel3D } from '../components/FireworkModel3D';
-import { WorkshopEnvironment3D } from './WorkshopEnvironment3D';
+import { FireworkModel3D, getFireworkSize } from '../components/FireworkModel3D';
+import { MAT_TOP_Y, WorkshopEnvironment3D } from './WorkshopEnvironment3D';
 import {
   PACKAGING_FONTS,
   PACKAGING_TEMPLATES,
@@ -24,28 +25,30 @@ import { useFireworkStore } from '../store/useFireworkStore';
 import { soundEngine } from '../audio/soundEngine';
 
 const PRIMARY_SWATCHES = [
-  '#101d3b',
-  '#9e1922',
-  '#f3e5c8',
-  '#121318',
-  '#d4a84b',
-  '#1a4a44',
-  '#ffe2d6',
-  '#0e0b24',
+  '#C8A87E',
+  '#F3EFE6',
+  '#B81D24',
+  '#10203D',
+  '#14452F',
+  '#121316',
+  '#FFE8A3',
+  '#E9D8FD',
 ];
 
 const SECONDARY_SWATCHES = [
-  '#f5c451',
-  '#c83e2b',
-  '#ffffff',
-  '#ff7096',
-  '#24f0ff',
-  '#98e2d5',
-  '#1d1f24',
+  '#D63A2F',
+  '#1C4E80',
+  '#FF8FAB',
+  '#3B8C75',
+  '#8C621B',
 ];
 
 // Celebratory golden sparkle burst ring that plays briefly when wrap completes
-const WrapCompleteSparkle: React.FC<{ burstKey: number }> = ({ burstKey }) => {
+const WrapCompleteSparkle: React.FC<{ burstKey: number; height: number; radius: number }> = ({
+  burstKey,
+  height,
+  radius,
+}) => {
   const ringRef = useRef<THREE.Mesh>(null);
   const progressRef = useRef(2);
 
@@ -63,16 +66,16 @@ const WrapCompleteSparkle: React.FC<{ burstKey: number }> = ({ burstKey }) => {
     mesh.visible = true;
     progressRef.current += Math.min(delta, 0.05) * 1.65;
     const p = Math.min(1, progressRef.current);
-    const scale = 0.55 + p * 1.45;
+    const scale = (radius + 0.08) * (1 + p * 0.9);
     mesh.scale.set(scale, scale, 1);
-    mesh.position.y = 0.2 + p * 1.45;
+    mesh.position.y = height * (0.1 + p * 0.9);
     const mat = mesh.material as THREE.MeshBasicMaterial;
     mat.opacity = (1 - p) * 0.9;
   });
 
   return (
     <mesh ref={ringRef} rotation={[-Math.PI / 2, 0, 0]} visible={false}>
-      <ringGeometry args={[0.42, 0.52, 48]} />
+      <ringGeometry args={[0.97, 1, 72]} />
       <meshBasicMaterial
         color="#ffe28a"
         transparent
@@ -99,19 +102,21 @@ export const PackagingScene3D: React.FC<PackagingScene3DProps> = ({
   const { camera, size } = useThree();
   const groupRef = useRef<THREE.Group>(null);
   const isPortrait = size.height > size.width;
+  const { height, radius } = getFireworkSize(product.fireworkType, product.sizePreset);
 
   useFrame(() => {
     // Camera focused smoothly down onto the workbench packaging mat
-    const targetZ = isPortrait ? 3.95 : 3.05;
-    const targetY = isPortrait ? 1.85 : 1.65;
+    const lookY = height * 0.5 - (isPortrait ? height * 0.1 + 0.06 : 0.04);
+    const targetZ = Math.max(height * 1.75, radius * (isPortrait ? 6.6 : 4), 1.6) + (isPortrait ? 0.7 : 0.45);
+    const targetY = lookY + targetZ * 0.27;
     camera.position.x = THREE.MathUtils.lerp(camera.position.x, 0, 0.08);
     camera.position.y = THREE.MathUtils.lerp(camera.position.y, targetY, 0.08);
     camera.position.z = THREE.MathUtils.lerp(camera.position.z, targetZ, 0.08);
-    camera.lookAt(0, 0.72, 0.05);
+    camera.lookAt(0, lookY, 0);
 
     if (groupRef.current) {
-      // While unwrapping/wrapping keep front hero side nicely aligned; allow inspection spin once wrapped
-      const targetRot = wrapProgress < 0.99 ? 0 : rotationYRef.current;
+      // Three-quarter view shows bare kraft behind the sheet; the front turns to face us as it closes
+      const targetRot = wrapProgress < 0.99 ? -0.62 * (1 - wrapProgress) : rotationYRef.current;
       groupRef.current.rotation.y = THREE.MathUtils.lerp(
         groupRef.current.rotation.y,
         targetRot,
@@ -122,24 +127,25 @@ export const PackagingScene3D: React.FC<PackagingScene3DProps> = ({
 
   return (
     <group>
-      <WorkshopEnvironment3D showPackagingMat />
+      <WorkshopEnvironment3D />
 
-      <group ref={groupRef} position={[0, 0.015, 0.06]}>
+      <group ref={groupRef} position={[0, MAT_TOP_Y, 0]}>
         <FireworkModel3D
           product={product}
           wrapProgress={wrapProgress}
-          showMaterialShimmer={false}
+          showStand
         />
-        <WrapCompleteSparkle burstKey={wrapSparkleKey} />
+        <WrapCompleteSparkle burstKey={wrapSparkleKey} height={height} radius={radius} />
       </group>
 
       <EffectComposer multisampling={0}>
         <Bloom
           mipmapBlur
-          luminanceThreshold={0.85}
-          intensity={qualityTier === 'low' ? 0.45 : 0.72}
+          luminanceThreshold={1.05}
+          intensity={qualityTier === 'low' ? 0.4 : 0.6}
           radius={0.55}
         />
+        <ToneMapping mode={ToneMappingMode.ACES_FILMIC} />
       </EffectComposer>
     </group>
   );
@@ -305,7 +311,7 @@ export const PackagingOverlay: React.FC<PackagingOverlayProps> = ({
         <button
           type="button"
           onClick={goInspection}
-          className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full bg-amber-400/95 px-4 py-2 text-xs font-semibold text-stone-950 shadow-[0_0_20px_rgba(251,191,36,0.35)] transition hover:bg-amber-300 active:scale-95"
+          className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full bg-spark px-4 py-2 text-xs font-semibold text-stone-950 shadow-[0_0_20px_rgba(251,191,36,0.35)] transition hover:brightness-110 active:scale-95"
         >
           검사하기
           <ArrowRight className="h-3.5 w-3.5" />
@@ -355,7 +361,7 @@ export const PackagingOverlay: React.FC<PackagingOverlayProps> = ({
                   }}
                   className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-medium transition ${
                     active
-                      ? 'bg-amber-400 text-stone-950'
+                      ? 'bg-spark text-stone-950'
                       : 'text-stone-300 hover:text-white'
                   }`}
                 >
@@ -377,7 +383,7 @@ export const PackagingOverlay: React.FC<PackagingOverlayProps> = ({
           )}
         </div>
 
-        {/* TAB 1: 12 PACKAGING PRESET SWATCH CHIPS */}
+        {/* TAB 1: PACKAGING PRESET SWATCH CHIPS */}
         {tab === 'preset' && (
           <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
             {PACKAGING_TEMPLATES.map((tpl) => {
@@ -390,7 +396,7 @@ export const PackagingOverlay: React.FC<PackagingOverlayProps> = ({
                     soundEngine.playPaperUnfold();
                     applyPackagingTemplate(tpl.id);
                   }}
-                  className={`flex shrink-0 items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium transition active:scale-95 ${
+                  className={`flex h-11 shrink-0 items-center gap-2 rounded-full border px-3.5 text-xs font-medium transition active:scale-95 ${
                     active
                       ? 'border-amber-300/75 bg-white/15 text-white'
                       : 'border-white/10 bg-white/5 text-stone-300 hover:bg-white/10'
@@ -419,7 +425,8 @@ export const PackagingOverlay: React.FC<PackagingOverlayProps> = ({
                 maxLength={22}
                 value={product.packagingDesign.productName}
                 onChange={(e) => updatePackaging({ productName: e.target.value })}
-                placeholder="제품명"
+                placeholder="이름 (선택)"
+                aria-label="제품 이름"
                 className="w-full rounded-xl border border-white/15 bg-white/10 px-3 py-1.5 text-xs text-white placeholder-stone-400 outline-none focus:border-amber-300/60"
               />
               <input
@@ -427,7 +434,8 @@ export const PackagingOverlay: React.FC<PackagingOverlayProps> = ({
                 maxLength={22}
                 value={product.packagingDesign.brandName}
                 onChange={(e) => updatePackaging({ brandName: e.target.value })}
-                placeholder="브랜드명"
+                placeholder="브랜드 (선택)"
+                aria-label="브랜드 이름"
                 className="w-full rounded-xl border border-white/15 bg-white/10 px-3 py-1.5 text-xs text-white placeholder-stone-400 outline-none focus:border-amber-300/60"
               />
             </div>
@@ -453,7 +461,7 @@ export const PackagingOverlay: React.FC<PackagingOverlayProps> = ({
                   />
                 ))}
                 <span className="mx-0.5 h-3.5 w-px bg-white/15" />
-                {SECONDARY_SWATCHES.slice(0, 5).map((hex) => (
+                {SECONDARY_SWATCHES.map((hex) => (
                   <button
                     key={`s-${hex}`}
                     type="button"

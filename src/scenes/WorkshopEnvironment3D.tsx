@@ -1,184 +1,297 @@
-import React, { useMemo } from 'react';
-import { getWoodWorkbenchTextures } from '../utils/proceduralTextures';
+import React, { useEffect, useMemo } from 'react';
+import { useThree } from '@react-three/fiber';
+import { Environment, Lightformer, useGLTF } from '@react-three/drei';
+import * as THREE from 'three';
+import { GroundContactShadows } from '../components/GroundContactShadows';
+import { VIRTUAL_MATERIALS } from '../data/catalog';
+import { getPlasterTextures } from '../utils/proceduralTextures';
 
-interface WorkshopEnvironment3DProps {
-  showPackagingMat?: boolean;
-  showPedestal?: boolean;
+const BENCH_URL = '/models/workshop_bench.glb';
+const LAMP_URL = '/models/pendant_lamp.glb';
+const JAR_URL = '/models/material_jar.glb';
+
+for (const url of [BENCH_URL, LAMP_URL, JAR_URL]) {
+  useGLTF.preload(url, false, false);
 }
 
-export const WorkshopEnvironment3D: React.FC<WorkshopEnvironment3DProps> = ({
-  showPackagingMat = false,
-  showPedestal = false,
-}) => {
-  const woodTex = useMemo(() => getWoodWorkbenchTextures(), []);
+/** Top of the leather work mat; everything on the bench stands on this height */
+export const MAT_TOP_Y = 0.008;
+
+const JARS_PORTRAIT: [number, number, number][] = [
+  [-0.82, 0, -0.34],
+  [-0.66, 0, -0.66],
+  [-0.38, 0, -0.84],
+  [0.38, 0, -0.84],
+  [0.66, 0, -0.66],
+  [0.82, 0, -0.34],
+];
+
+const JARS_LANDSCAPE: [number, number, number][] = [
+  [-1.62, 0, 0.12],
+  [-1.36, 0, -0.3],
+  [-1.08, 0, 0.16],
+  [1.08, 0, 0.16],
+  [1.36, 0, -0.3],
+  [1.62, 0, 0.12],
+];
+
+/** Jars tuck in close behind the mat on phones so all six stay on screen */
+export function getJarPositions(isPortrait: boolean): [number, number, number][] {
+  return isPortrait ? JARS_PORTRAIT : JARS_LANDSCAPE;
+}
+
+function cloneWithMaterials(source: THREE.Object3D) {
+  const root = source.clone(true);
+  const materials: THREE.Material[] = [];
+  const meshes = new Map<string, THREE.Mesh>();
+  root.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    mesh.material = (mesh.material as THREE.Material).clone();
+    materials.push(mesh.material as THREE.Material);
+    meshes.set(mesh.name, mesh);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+  });
+  return { root, materials, meshes };
+}
+
+/**
+ * Real transmission renders the whole scene again for every glass pass. A thin transparent
+ * shell with sharp environment reflections reads the same at this size and is far cheaper.
+ */
+function makeThinGlass(mesh: THREE.Mesh | undefined, tint: string, opacity: number): void {
+  if (!mesh) return;
+  const glass = mesh.material as THREE.MeshPhysicalMaterial;
+  glass.transmission = 0;
+  glass.transparent = true;
+  glass.opacity = opacity;
+  glass.color.set(tint);
+  glass.roughness = 0.06;
+  glass.metalness = 0;
+  glass.depthWrite = false;
+  mesh.castShadow = false;
+  mesh.renderOrder = 2;
+}
+
+interface MaterialJarModelProps {
+  color: string;
+  glow?: number;
+}
+
+export const MaterialJarModel: React.FC<MaterialJarModelProps> = ({ color, glow = 0.45 }) => {
+  const { scene } = useGLTF(JAR_URL, false, false);
+  const jar = useMemo(() => {
+    const cloned = cloneWithMaterials(scene);
+    makeThinGlass(cloned.meshes.get('JarGlass'), '#ffffff', 0.2);
+    return cloned;
+  }, [scene]);
+
+  useEffect(() => () => jar.materials.forEach((m) => m.dispose()), [jar]);
+
+  useEffect(() => {
+    const core = jar.meshes.get('StardustCore')?.material as THREE.MeshStandardMaterial | undefined;
+    if (!core) return;
+    // Deepened so the jewel hue survives the lamp light
+    core.color.set(color).offsetHSL(0, 0.1, -0.14);
+    core.emissive.copy(core.color);
+    core.emissiveIntensity = glow;
+    core.roughness = 0.32;
+  }, [jar, color, glow]);
+
+  return <primitive object={jar.root} dispose={null} />;
+};
+
+const Bench: React.FC = () => {
+  const { scene } = useGLTF(BENCH_URL, false, false);
+  const bench = useMemo(() => cloneWithMaterials(scene), [scene]);
+  useEffect(() => () => bench.materials.forEach((m) => m.dispose()), [bench]);
+  return <primitive object={bench.root} dispose={null} />;
+};
+
+const PendantLamp: React.FC<{ position: [number, number, number]; scale: number }> = ({ position, scale }) => {
+  const { scene } = useGLTF(LAMP_URL, false, false);
+  const lamp = useMemo(() => {
+    const cloned = cloneWithMaterials(scene);
+    // The key SpotLight stands in for the bulb, so the shade must not block it
+    cloned.meshes.forEach((mesh) => {
+      mesh.castShadow = false;
+    });
+    makeThinGlass(cloned.meshes.get('BulbGlass'), '#ffe9c4', 0.35);
+    const filament = cloned.meshes.get('LampBulb')?.material as THREE.MeshStandardMaterial | undefined;
+    if (filament) {
+      filament.emissive.set('#FFC46B');
+      filament.emissiveIntensity = 7;
+    }
+    const interior = cloned.meshes.get('LampInterior')?.material as THREE.MeshStandardMaterial | undefined;
+    if (interior) {
+      interior.emissive.set('#FFC98A');
+      interior.emissiveIntensity = 0.5;
+    }
+    return cloned;
+  }, [scene]);
+  useEffect(() => () => lamp.materials.forEach((m) => m.dispose()), [lamp]);
+  return (
+    <group position={position} scale={scale}>
+      <primitive object={lamp.root} dispose={null} />
+    </group>
+  );
+};
+
+function tiled(source: THREE.Texture, repeatX: number, repeatY: number): THREE.Texture {
+  const texture = source.clone();
+  texture.repeat.set(repeatX, repeatY);
+  texture.needsUpdate = true;
+  return texture;
+}
+
+/** Limewashed back wall, two receding side walls and their oak framing */
+const AtelierRoom: React.FC = () => {
+  const { back, side } = useMemo(() => {
+    const plaster = getPlasterTextures();
+    const build = (rx: number, ry: number, tint: string) => {
+      const map = tiled(plaster.map, rx, ry);
+      return new THREE.MeshStandardMaterial({
+        map,
+        // Stands in for lamp light bounced around the room, so the corners never fall to black
+        emissiveMap: map,
+        emissive: '#ffd9b0',
+        emissiveIntensity: 0.32,
+        roughnessMap: tiled(plaster.roughnessMap, rx, ry),
+        bumpMap: tiled(plaster.bumpMap, rx, ry),
+        bumpScale: 1.6,
+        color: tint,
+        roughness: 1,
+        envMapIntensity: 0.6,
+      });
+    };
+    return { back: build(3, 3, '#ffffff'), side: build(2, 3, '#c9b8a8') };
+  }, []);
+
+  useEffect(
+    () => () => {
+      for (const material of [back, side]) {
+        material.map?.dispose();
+        material.roughnessMap?.dispose();
+        material.bumpMap?.dispose();
+        material.dispose();
+      }
+    },
+    [back, side],
+  );
 
   return (
     <group>
-      {/* Cozy Night Workshop Warm Background */}
-      <color attach="background" args={['#110d0b']} />
-      <fog attach="fog" args={['#110d0b', 5.5, 13.5]} />
+      <mesh position={[0, 1, -1.42]} material={back} receiveShadow>
+        <planeGeometry args={[7, 6]} />
+      </mesh>
+      {[-1, 1].map((dir) => (
+        <group key={dir}>
+          <mesh position={[dir * 3.1, 1, 0.9]} rotation={[0, -dir * 1.42, 0]} material={side} receiveShadow>
+            <planeGeometry args={[4.8, 6]} />
+          </mesh>
+          <mesh position={[dir * 2.78, 1, -1.36]} castShadow receiveShadow>
+            <boxGeometry args={[0.16, 6, 0.12]} />
+            <meshStandardMaterial color="#5B3B24" roughness={0.74} />
+          </mesh>
+        </group>
+      ))}
+      <mesh position={[0, 2.92, -1.35]} receiveShadow>
+        <boxGeometry args={[5.6, 0.14, 0.12]} />
+        <meshStandardMaterial color="#5B3B24" roughness={0.74} />
+      </mesh>
+      <mesh position={[0, -2, 1.5]} rotation={[-Math.PI / 2, 0, 0]}>
+        <planeGeometry args={[9, 7]} />
+        <meshStandardMaterial color="#2B1D13" roughness={0.85} />
+      </mesh>
+    </group>
+  );
+};
 
-      {/* Warm Craftsman Overhead Pendant Light & Rim Accents */}
-      <ambientLight intensity={0.42} color="#ffd9b3" />
+/** Procedural studio softboxes: no HDR download needed */
+const StudioReflections: React.FC = () => (
+  <Environment resolution={256} frames={1} environmentIntensity={0.55}>
+    <color attach="background" args={['#1a120c']} />
+    <Lightformer form="rect" intensity={5} color="#FFE1B0" position={[0, 4.2, 1]} rotation={[Math.PI / 2, 0, 0]} scale={[4, 3, 1]} />
+    <Lightformer form="rect" intensity={3.2} color="#FFD2A0" position={[4, 1.6, 2]} rotation={[0, -Math.PI / 2, 0]} scale={[3.2, 3, 1]} />
+    <Lightformer form="rect" intensity={2.2} color="#9DB8E0" position={[-4, 1.8, 0.6]} rotation={[0, Math.PI / 2, 0]} scale={[1.6, 3.2, 1]} />
+    <Lightformer form="rect" intensity={1.1} color="#FFEAD2" position={[0, 1.4, 5]} rotation={[0, Math.PI, 0]} scale={[5, 2.4, 1]} />
+  </Environment>
+);
+
+interface WorkshopEnvironment3DProps {
+  /** Turntable under the firework while it is being inspected */
+  showPedestal?: boolean;
+  /** The workshop step supplies its own tappable jars */
+  showJars?: boolean;
+}
+
+export const PEDESTAL_HEIGHT = 0.05;
+
+export const WorkshopEnvironment3D: React.FC<WorkshopEnvironment3DProps> = ({
+  showPedestal = false,
+  showJars = true,
+}) => {
+  const isPortrait = useThree((s) => s.size.height > s.size.width);
+  const jarPositions = getJarPositions(isPortrait);
+
+  return (
+    <group>
+      <color attach="background" args={['#2A1F18']} />
+
+      <hemisphereLight args={['#FFEAD2', '#3A2416', 0.55]} />
       <spotLight
-        position={[0, 4.4, 1.1]}
-        angle={0.68}
-        penumbra={0.68}
-        intensity={46}
-        distance={11}
-        color="#ffdfb2"
+        position={[0.55, 3.3, 1.35]}
+        angle={0.72}
+        penumbra={0.75}
+        intensity={38}
+        distance={9}
+        decay={2}
+        color="#FFE1B0"
         castShadow
         shadow-mapSize-width={1024}
         shadow-mapSize-height={1024}
         shadow-bias={-0.0004}
+        shadow-normalBias={0.015}
       />
-      <pointLight position={[-2.6, 2.2, 1.5]} intensity={7} color="#ffaa66" distance={8} />
-      <pointLight position={[2.6, 2.0, -1.2]} intensity={8} color="#7aa7ff" distance={8} />
-      <directionalLight position={[1.4, 3.0, 2.8]} intensity={0.65} color="#fff1dc" />
+      <directionalLight position={[-2.2, 1.85, 1.2]} intensity={0.5} color="#9DB8E0" />
+      {/* Lamp glow pooling on the plaster above the shelf */}
+      <pointLight position={[0, 2.1, -0.75]} intensity={3.4} distance={4.5} decay={2} color="#FFC98A" />
 
-      {/* Warm Overhead Hanging Pendant Lamp */}
-      <group position={[0, 3.35, 0.2]}>
-        <mesh position={[0, 0.7, 0]}>
-          <cylinderGeometry args={[0.014, 0.014, 1.4, 10]} />
-          <meshStandardMaterial color="#1d1a18" roughness={0.6} metalness={0.5} />
-        </mesh>
-        <mesh position={[0, 0, 0]}>
-          <coneGeometry args={[0.42, 0.26, 28, 1, true]} />
-          <meshStandardMaterial color="#2a221d" roughness={0.45} metalness={0.55} side={2} />
-        </mesh>
-        <mesh position={[0, -0.06, 0]}>
-          <sphereGeometry args={[0.085, 16, 16]} />
-          <meshStandardMaterial
-            color="#fff6d6"
-            emissive="#ffcf7d"
-            emissiveIntensity={2.2}
-            toneMapped={false}
-          />
-        </mesh>
-      </group>
+      <StudioReflections />
+      <AtelierRoom />
+      <Bench />
+      <PendantLamp position={[0, isPortrait ? 2.36 : 2.3, -0.72]} scale={0.72} />
 
-      {/* Artisan Wooden Workbench Tabletop */}
-      <mesh position={[0, -0.14, 0.2]} receiveShadow>
-        <boxGeometry args={[6.8, 0.28, 3.4]} />
-        <meshStandardMaterial
-          map={woodTex.map}
-          roughnessMap={woodTex.roughnessMap}
-          bumpMap={woodTex.bumpMap}
-          bumpScale={0.012}
-          roughness={0.78}
-          metalness={0.04}
-        />
-      </mesh>
-
-      {/* Front brass inlay trim on workbench edge */}
-      <mesh position={[0, -0.01, 1.91]}>
-        <boxGeometry args={[6.8, 0.035, 0.025]} />
-        <meshStandardMaterial color="#a6834b" roughness={0.35} metalness={0.78} />
-      </mesh>
-
-      {/* Optional Cutting/Packaging Mat on Tabletop */}
-      {showPackagingMat && (
-        <group position={[0, 0.006, 0.06]}>
-          <mesh receiveShadow>
-            <boxGeometry args={[2.5, 0.012, 1.55]} />
-            <meshStandardMaterial color="#1b2b29" roughness={0.86} metalness={0.04} />
-          </mesh>
-          <mesh position={[0, 0.007, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-            <ringGeometry args={[0.56, 0.585, 48]} />
-            <meshBasicMaterial color="#e8c87d" transparent opacity={0.42} />
-          </mesh>
-        </group>
-      )}
-
-      {/* Optional Studio Inspection Pedestal */}
-      {showPedestal && (
-        <group position={[0, 0, 0]}>
-          <mesh position={[0, 0.03, 0]} receiveShadow castShadow>
-            <cylinderGeometry args={[0.92, 0.98, 0.06, 48]} />
-            <meshStandardMaterial color="#181a22" roughness={0.35} metalness={0.55} />
-          </mesh>
-          <mesh position={[0, 0.062, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-            <ringGeometry args={[0.84, 0.88, 48]} />
-            <meshStandardMaterial
-              color="#f2c45a"
-              emissive="#f2c45a"
-              emissiveIntensity={0.65}
-              roughness={0.25}
-              metalness={0.8}
-            />
-          </mesh>
-        </group>
-      )}
-
-      {/* Back Dark Workshop Wall */}
-      <mesh position={[0, 2.2, -1.75]} receiveShadow>
-        <planeGeometry args={[12, 7]} />
-        <meshStandardMaterial color="#1a1411" roughness={0.95} metalness={0.02} />
-      </mesh>
-
-      {/* Wooden Back Shelf with Artisan Sample Jars & Paper Rolls */}
-      <group position={[0, 1.45, -1.48]}>
-        <mesh castShadow receiveShadow>
-          <boxGeometry args={[5.2, 0.08, 0.42]} />
-          <meshStandardMaterial
-            map={woodTex.map}
-            roughnessMap={woodTex.roughnessMap}
-            roughness={0.82}
-            metalness={0.04}
-          />
-        </mesh>
-
-        {/* Decorative glowing sample jars on left shelf */}
-        {[
-          { x: -1.9, c: '#ff5274' },
-          { x: -1.55, c: '#48b0ff' },
-          { x: -1.2, c: '#ffd166' },
-        ].map((jar, idx) => (
-          <group key={idx} position={[jar.x, 0.17, 0]}>
-            <mesh>
-              <cylinderGeometry args={[0.075, 0.08, 0.24, 18]} />
-              <meshPhysicalMaterial
-                color="#ffffff"
-                transmission={0.65}
-                roughness={0.14}
-                transparent
-                opacity={0.55}
-              />
-            </mesh>
-            <mesh position={[0, -0.03, 0]}>
-              <cylinderGeometry args={[0.06, 0.065, 0.14, 16]} />
-              <meshStandardMaterial
-                color={jar.c}
-                emissive={jar.c}
-                emissiveIntensity={0.95}
-                roughness={0.3}
-              />
-            </mesh>
-            <mesh position={[0, 0.135, 0]}>
-              <cylinderGeometry args={[0.064, 0.068, 0.05, 16]} />
-              <meshStandardMaterial color="#9e7448" roughness={0.85} />
-            </mesh>
+      {showJars &&
+        VIRTUAL_MATERIALS.map((mat, idx) => (
+          <group key={mat.id} position={jarPositions[idx]}>
+            <MaterialJarModel color={mat.color} />
           </group>
         ))}
 
-        {/* Decorative artisan wrapping paper rolls on right shelf */}
-        {[
-          { x: 1.25, z: -0.02, c: '#9e1922', r: 0.065 },
-          { x: 1.48, z: 0.04, c: '#101d3b', r: 0.065 },
-          { x: 1.72, z: -0.01, c: '#d4a84b', r: 0.065 },
-          { x: 1.96, z: 0.03, c: '#1a4a44', r: 0.065 },
-        ].map((roll, idx) => (
-          <mesh
-            key={idx}
-            position={[roll.x, 0.28, roll.z]}
-            rotation={[0.08, 0, (idx - 1.5) * 0.06]}
-            castShadow
-          >
-            <cylinderGeometry args={[roll.r, roll.r, 0.52, 18]} />
-            <meshStandardMaterial color={roll.c} roughness={0.62} metalness={0.15} />
+      {showPedestal && (
+        <group position={[0, MAT_TOP_Y, 0]}>
+          <mesh position={[0, PEDESTAL_HEIGHT / 2, 0]} castShadow receiveShadow>
+            <cylinderGeometry args={[0.62, 0.65, PEDESTAL_HEIGHT, 64]} />
+            <meshStandardMaterial color="#4A2F1E" roughness={0.5} />
           </mesh>
-        ))}
-      </group>
+          <mesh position={[0, PEDESTAL_HEIGHT, 0]} rotation={[Math.PI / 2, 0, 0]}>
+            <torusGeometry args={[0.6, 0.004, 8, 72]} />
+            <meshStandardMaterial color="#D4A857" roughness={0.28} metalness={0.88} />
+          </mesh>
+        </group>
+      )}
+
+      <GroundContactShadows
+        position={[0, showPedestal ? MAT_TOP_Y + PEDESTAL_HEIGHT + 0.001 : MAT_TOP_Y + 0.001, 0]}
+        scale={showPedestal ? 1.15 : 3.4}
+        far={0.7}
+        blur={1.8}
+        opacity={0.62}
+        resolution={256}
+        color="#150b05"
+      />
     </group>
   );
 };

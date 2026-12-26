@@ -7,6 +7,7 @@ import {
   Share2,
 } from 'lucide-react';
 import { useFireworkStore } from '../store/useFireworkStore';
+import { getPreviewFocus, getProductDisplayName } from '../data/catalog';
 import { soundEngine } from '../audio/soundEngine';
 
 interface ResultModalProps {
@@ -31,6 +32,7 @@ export const ResultModal: React.FC<ResultModalProps> = ({ onRelaunch }) => {
 
   const score = product.score;
   if (!score) return null;
+  const displayName = getProductDisplayName(product);
 
   const breakdown = [
     { label: '아름다움', value: score.beauty },
@@ -52,7 +54,7 @@ export const ResultModal: React.FC<ResultModalProps> = ({ onRelaunch }) => {
     soundEngine.playClick();
     try {
       const imgData = product.launchSnapshot || product.thumbnail;
-      const filename = `${(product.name || 'firework').replace(/\s+/g, '_')}.png`;
+      const filename = `${displayName.replace(/\s+/g, '_')}.png`;
 
       if (imgData && typeof navigator !== 'undefined' && navigator.share) {
         const res = await fetch(imgData);
@@ -60,8 +62,8 @@ export const ResultModal: React.FC<ResultModalProps> = ({ onRelaunch }) => {
         const file = new File([blob], filename, { type: 'image/png' });
         if (navigator.canShare && navigator.canShare({ files: [file] })) {
           await navigator.share({
-            title: `${product.name} · 폭죽 공방`,
-            text: `내 폭죽 "${product.name}" — ${score.grade}등급 (${score.total}점)`,
+            title: `${displayName} · 폭죽 공방`,
+            text: `내 폭죽 "${displayName}" — ${score.grade}등급 (${score.total}점)`,
             files: [file],
           });
           setSharing(false);
@@ -84,18 +86,22 @@ export const ResultModal: React.FC<ResultModalProps> = ({ onRelaunch }) => {
   };
 
   return (
-    <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/55 p-4 backdrop-blur-md animate-fade-in-up">
+    <div className="theme-night fixed inset-0 z-30 flex items-center justify-center bg-black/55 p-4 backdrop-blur-md animate-fade-in-up">
       <div className="glass-panel flex max-h-[90vh] w-full max-w-md flex-col overflow-y-auto rounded-[28px] p-5 no-scrollbar">
         {/* Header: Brand, Name, Collection #, Grade Badge */}
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 text-[10px] tracking-[0.2em] text-amber-200/80">
-              <span className="truncate">{product.packagingDesign.brandName || product.brandName}</span>
-              <span className="opacity-40">·</span>
+              {product.packagingDesign.brandName && (
+                <>
+                  <span className="truncate">{product.packagingDesign.brandName}</span>
+                  <span className="opacity-40">·</span>
+                </>
+              )}
               <span>{product.collectionNumber}</span>
             </div>
             <h2 className="mt-0.5 truncate font-serif text-xl font-semibold text-white">
-              {product.packagingDesign.productName || product.name}
+              {displayName}
             </h2>
           </div>
 
@@ -112,7 +118,8 @@ export const ResultModal: React.FC<ResultModalProps> = ({ onRelaunch }) => {
           <div className="mt-3.5 overflow-hidden rounded-2xl border border-white/10 bg-[#060a14]">
             <img
               src={product.launchSnapshot || product.thumbnail || ''}
-              alt={product.name}
+              alt={displayName}
+              style={{ objectPosition: getPreviewFocus(product) }}
               className="aspect-[16/10] w-full object-cover"
             />
           </div>

@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
-import { OrbitControls } from '@react-three/drei';
+import { Environment, Lightformer, OrbitControls, useGLTF } from '@react-three/drei';
 import { Bloom, EffectComposer } from '@react-three/postprocessing';
 import * as THREE from 'three';
+import { GroundContactShadows } from '../components/GroundContactShadows';
 import {
   ArrowLeft,
   Camera,
@@ -18,14 +19,39 @@ import {
   VideoOff,
 } from 'lucide-react';
 import { FireworkEngine } from '../fireworks/FireworkEngine';
-import { FireworkModel3D } from '../components/FireworkModel3D';
+import { FireworkModel3D, getFireworkSize } from '../components/FireworkModel3D';
 import { KoreanNightSeaBackdrop } from './KoreanNightSeaBackdrop';
 import { getCoastalSandTextures } from '../utils/proceduralTextures';
 import { useFireworkStore } from '../store/useFireworkStore';
 import { soundEngine } from '../audio/soundEngine';
-import type { CameraMode } from '../types/firework';
+import { getProductDisplayName } from '../data/catalog';
+import type { CameraMode, FireworkType } from '../types/firework';
 
-const LAUNCH_ORIGIN: [number, number, number] = [0, 0.04, -3.2];
+const LAUNCH_ORIGIN: [number, number, number] = [0, 0.02, -3.2];
+const OCEAN_START_Z = -7.2;
+
+const MORTAR_URL = '/models/launch_mortar.glb';
+useGLTF.preload(MORTAR_URL, false, false);
+/** Sized so the shell's 0.35 m radius slides into the bore */
+const MORTAR_SCALE = 1.5;
+const MORTAR_HEIGHT = 1.15 * MORTAR_SCALE;
+/** The rocket's stick is pushed into the sand */
+const ROCKET_SINK = 0.24;
+
+const isGroundType = (type: FireworkType) => type === 'fountain' || type === 'sparkler';
+
+const LaunchMortar: React.FC<{ scale: number }> = ({ scale }) => {
+  const { scene } = useGLTF(MORTAR_URL, false, false);
+  const mortar = useMemo(() => {
+    const root = scene.clone(true);
+    root.traverse((obj) => {
+      obj.castShadow = true;
+      obj.receiveShadow = true;
+    });
+    return root;
+  }, [scene]);
+  return <primitive object={mortar} scale={MORTAR_SCALE * scale} dispose={null} />;
+};
 
 const CAMERA_MODE_LABELS: Record<CameraMode, string> = {
   firstPerson: '1인칭',
@@ -44,11 +70,14 @@ interface NightBeachScene3DProps {
 }
 
 export const NightBeachScene3D: React.FC<NightBeachScene3DProps> = ({
-  launchTrigger,
+  launchTrigger: launchCount,
   onPlaceFirework,
   onPeakBurstCapture,
   onSequenceComplete,
 }) => {
+  // The count carries over between visits; only launches made during this one may fire
+  const [countOnArrival] = useState(launchCount);
+  const launchTrigger = launchCount - countOnArrival;
   const product = useFireworkStore((s) => s.currentProduct);
   const qualityTier = useFireworkStore((s) => s.qualityTier);
   const launchState = useFireworkStore((s) => s.launchState);
@@ -60,33 +89,51 @@ export const NightBeachScene3D: React.FC<NightBeachScene3DProps> = ({
   const { camera, size } = useThree();
   const isPortrait = size.height > size.width;
 
+  const type = product.fireworkType;
+  const { scale: sizeScale, height: modelHeight, emitY } = getFireworkSize(type, product.sizePreset);
+
+  // Resting height of the model on the sand (the shell sits in the mortar mouth)
+  const restY =
+    LAUNCH_ORIGIN[1] +
+    (type === 'shell' ? (MORTAR_HEIGHT - 0.36) * sizeScale : type === 'rocket' ? -ROCKET_SINK : 0);
+  const launchY =
+    LAUNCH_ORIGIN[1] +
+    (type === 'shell' ? MORTAR_HEIGHT * sizeScale : type === 'rocket' ? emitY - ROCKET_SINK : emitY);
+
+  const padLightTarget = useMemo(() => {
+    const target = new THREE.Object3D();
+    target.position.set(LAUNCH_ORIGIN[0], 0.6, LAUNCH_ORIGIN[2]);
+    return target;
+  }, []);
+
   const flashIntensityRef = useRef(0);
   const flashColorRef = useRef(new THREE.Color('#ffd15c'));
+  const flashPositionRef = useRef(new THREE.Vector3(0, 21, -20));
   const flashLightRef = useRef<THREE.PointLight>(null);
-  const ambientFlashRef = useRef<THREE.AmbientLight>(null);
+  const ambientFlashRef = useRef<THREE.HemisphereLight>(null);
   const padRingRef = useRef<THREE.Mesh>(null);
   const fireworkGroupRef = useRef<THREE.Group>(null);
   const dropProgressRef = useRef(0);
-  const rocketLiftoffRef = useRef(0);
+  const launchClockRef = useRef(0);
   const apexTargetRef = useRef(new THREE.Vector3(0, 21, -20));
-  const lookTargetRef = useRef(new THREE.Vector3(0, 1.2, -3.2));
-  const desiredPosRef = useRef(new THREE.Vector3(0, 2.75, 2.8));
-  const desiredLookRef = useRef(new THREE.Vector3(0, 0.25, -3.2));
+  const lookTargetRef = useRef(new THREE.Vector3(0, 0.9, LAUNCH_ORIGIN[2]));
+  const desiredPosRef = useRef(new THREE.Vector3());
+  const desiredLookRef = useRef(new THREE.Vector3());
+
+  // Arrive already standing on the sand instead of flying in from the workshop camera
+  useEffect(() => {
+    camera.position.set(0, 1.9, 2.4);
+  }, [camera]);
 
   useEffect(() => {
-    if (launchState === 'placing') {
-      dropProgressRef.current = 0;
-      rocketLiftoffRef.current = 0;
-    } else if (launchState === 'ready') {
-      rocketLiftoffRef.current = 0;
-    } else if (launchState === 'launching') {
-      rocketLiftoffRef.current = 0;
-    }
+    if (launchState === 'placing') dropProgressRef.current = 0;
+    launchClockRef.current = 0;
   }, [launchState, launchTrigger]);
 
-  const handleFlashChange = useCallback((intensity: number, color: THREE.Color) => {
+  const handleFlashChange = useCallback((intensity: number, color: THREE.Color, position: THREE.Vector3) => {
     flashIntensityRef.current = intensity;
     flashColorRef.current.copy(color);
+    flashPositionRef.current.copy(position);
   }, []);
 
   const handleApexReached = useCallback(
@@ -100,157 +147,151 @@ export const NightBeachScene3D: React.FC<NightBeachScene3DProps> = ({
   useFrame((state, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
     const t = state.clock.elapsedTime;
+    const ground = isGroundType(type);
 
-    // 1. Dynamic firework flash illuminating beach sand & environment (restrained so sky stays deep midnight)
+    // 1. Firework light on the sand. Nearby ground effects need far less power than sky bursts.
     const fi = Math.min(flashIntensityRef.current, 1.2);
+    // Muzzle flashes near the sand would burn it out at sky-burst power
+    const skyPower = THREE.MathUtils.clamp(flashPositionRef.current.y ** 2 * 1.4, 6, 420);
     if (flashLightRef.current) {
-      flashLightRef.current.intensity = fi * 52;
+      flashLightRef.current.intensity = fi * (type === 'sparkler' ? 2.6 : ground ? 11 : skyPower);
       flashLightRef.current.color.copy(flashColorRef.current);
+      flashLightRef.current.position.copy(flashPositionRef.current);
     }
     if (ambientFlashRef.current) {
-      ambientFlashRef.current.intensity = 0.20 + Math.min(fi, 1.0) * 0.14;
+      ambientFlashRef.current.intensity = 0.7 + fi * 0.25;
     }
 
-    // 2. Pulsing launch pad ring during 'placing'
+    // 2. Launch pad pulse
     if (padRingRef.current) {
-      const pulse = 1 + Math.sin(t * 3.4) * 0.08;
+      const pulse = 1 + Math.sin(t * 3.4) * 0.05;
       padRingRef.current.scale.set(pulse, pulse, 1);
     }
 
-    // 3. Firework drop animation on sand & rocket liftoff
-    if (fireworkGroupRef.current) {
-      if (launchState === 'placing') {
-        fireworkGroupRef.current.visible = false;
+    // 3. Placement drop and lift-off
+    const model = fireworkGroupRef.current;
+    if (model) {
+      launchClockRef.current += dt * (slowMotion ? 0.35 : 1);
+      const clock = launchClockRef.current;
+      model.visible = launchState !== 'placing';
+      if (dropProgressRef.current < 1) {
+        if (model.visible) dropProgressRef.current = Math.min(1, dropProgressRef.current + dt * 3.2);
+        const p = dropProgressRef.current;
+        const bounce = p > 0.78 && type !== 'rocket' ? Math.sin(((p - 0.78) / 0.22) * Math.PI) * 0.03 : 0;
+        model.position.y = restY + Math.pow(1 - p, 3) * 1.2 + bounce;
+      } else if (type === 'shell' && launchState === 'countdown') {
+        // Slides down the bore before it is thrown out
+        model.position.y = restY - Math.min(1, clock / 0.8) * 0.75 * sizeScale;
+      } else if (launchState === 'launching' && type === 'rocket') {
+        model.position.y = restY + clock * clock * 46;
+        model.visible = clock < 0.4;
+      } else if ((launchState === 'launching' || launchState === 'finished') && type === 'shell') {
+        model.visible = false;
+      } else if (launchState === 'finished' && type === 'rocket') {
+        model.visible = false;
       } else {
-        fireworkGroupRef.current.visible = true;
-        if (dropProgressRef.current < 1) {
-          dropProgressRef.current = Math.min(1, dropProgressRef.current + dt * 3.6);
-          const p = dropProgressRef.current;
-          // Crisp gravity drop with tiny sand bounce
-          const eased = 1 - Math.pow(1 - p, 3);
-          const bounce = p > 0.78 ? Math.sin(((p - 0.78) / 0.22) * Math.PI) * 0.08 : 0;
-          fireworkGroupRef.current.position.y = LAUNCH_ORIGIN[1] + (1 - eased) * 1.9 + bounce;
-        } else if (launchState === 'launching' && product.fireworkType === 'rocket') {
-          rocketLiftoffRef.current += dt * (slowMotion ? 0.35 : 1);
-          if (rocketLiftoffRef.current > 0.35) {
-            fireworkGroupRef.current.visible = false;
-          } else {
-            fireworkGroupRef.current.position.y =
-              LAUNCH_ORIGIN[1] + rocketLiftoffRef.current * rocketLiftoffRef.current * 45;
-          }
-        } else {
-          fireworkGroupRef.current.position.y = LAUNCH_ORIGIN[1];
-        }
+        model.position.y = restY;
       }
     }
 
-    // 4. Camera Choreography (skipped when user is freely orbiting in 'free' mode)
-    if (cameraMode === 'free' && launchState !== 'placing') {
-      return;
-    }
+    // 4. Camera
+    if (cameraMode === 'free' && launchState !== 'placing') return;
 
-    const portraitDistBoost = isPortrait ? 1.24 : 1.0;
+    const pos = desiredPosRef.current;
+    const look = desiredLookRef.current;
+    const showActive = launchState === 'launching' || launchState === 'finished' || stage === 'result';
+    const padZ = LAUNCH_ORIGIN[2];
+    let speed = 3.2;
 
-    if (launchState === 'placing') {
-      desiredPosRef.current.set(0, 2.75, isPortrait ? 3.8 : 2.6);
-      desiredLookRef.current.set(0, 0.2, LAUNCH_ORIGIN[2]);
-    } else if (cameraMode === 'cinematic') {
-      const angle = t * 0.22;
-      const radius = 26 * portraitDistBoost;
-      desiredPosRef.current.set(
-        Math.sin(angle) * radius * 0.72,
-        4.4 + Math.sin(t * 0.35) * 1.1,
-        Math.cos(angle) * 6 + 24 * portraitDistBoost,
-      );
-      const aimY =
-        product.fireworkType === 'fountain'
-          ? 5.2
-          : launchState === 'countdown' ||
-              launchState === 'launching' ||
-              launchState === 'finished' ||
-              stage === 'result'
-            ? 17.8
-            : 11.5;
-      desiredLookRef.current.set(0, aimY, -28.0);
+    if (launchState === 'placing' || !showActive) {
+      // Close to the pad: see the real object (and mortar) against the bay
+      const subject = type === 'shell' ? MORTAR_HEIGHT * sizeScale + 0.3 : modelHeight;
+      const reach = Math.max(isPortrait ? 3.7 : 3.1, subject * (isPortrait ? 2.3 : 2));
+      pos.set(isPortrait ? 0.35 : 0.8, subject * 0.55 + 0.75, padZ + reach);
+      look.set(0, subject * 0.5 + (isPortrait ? 0.12 : 0.1), padZ);
+    } else if (type === 'sparkler') {
+      const sway = Math.sin(t * 0.35) * 0.12;
+      const orbit = cameraMode === 'cinematic' ? Math.sin(t * 0.3) * 1.3 : sway;
+      const near = cameraMode === 'track' ? 1.55 : isPortrait ? 2.5 : 2.1;
+      pos.set(orbit, modelHeight * 0.86 + 0.12, padZ + near);
+      look.set(0, modelHeight * 0.8, padZ);
+    } else if (type === 'fountain') {
+      const orbit = cameraMode === 'cinematic' ? Math.sin(t * 0.25) * 4 : 0;
+      const far = cameraMode === 'track' ? 8 : isPortrait ? 14.5 : 12;
+      pos.set(orbit, 2.1, padZ + far);
+      look.set(0, isPortrait ? 4.1 : 3.9, padZ);
     } else if (cameraMode === 'track') {
-      desiredPosRef.current.set(2.8, 4.0, isPortrait ? 36.0 : 27.0);
-      const aim =
-        launchState === 'launching'
-          ? apexTargetRef.current
-          : new THREE.Vector3(0, product.fireworkType === 'fountain' ? 4.5 : 14.5, -24.0);
-      desiredLookRef.current.copy(aim);
+      pos.set(2.8, 3.6, isPortrait ? 32 : 22);
+      look.copy(launchState === 'launching' ? apexTargetRef.current : look.set(0, 17, -20));
     } else {
-      // 'firstPerson' coastal framing:
-      // Lower third: dark coastal ocean reflection + distant Korean city skyline & bridge
-      // Upper two-thirds: full dramatic firework burst filling the deep midnight sky
-      if (product.fireworkType === 'fountain') {
-        desiredPosRef.current.set(0, isPortrait ? 2.5 : 2.2, isPortrait ? 13.5 : 10.2);
-        desiredLookRef.current.set(0, 4.4, -14.0);
+      // Horizon on the lower third, burst across the upper two-thirds
+      const nearShow = type === 'candle';
+      const distance = nearShow ? (isPortrait ? 26 : 19) : isPortrait ? 38 : 27;
+      const eye = 3.4;
+      const tilt = Math.tan(THREE.MathUtils.degToRad(isPortrait ? 11.5 : 10.5));
+      if (cameraMode === 'cinematic') {
+        pos.set(Math.sin(t * 0.22) * 9, eye + 0.8 + Math.sin(t * 0.35) * 0.8, distance + 1);
       } else {
-        const isShowActive =
-          launchState === 'countdown' ||
-          launchState === 'launching' ||
-          launchState === 'finished' ||
-          stage === 'result';
-        const camY = isPortrait ? (isShowActive ? 4.4 : 4.2) : isShowActive ? 3.8 : 3.6;
-        const camZ = isPortrait ? (isShowActive ? 38.0 : 34.0) : isShowActive ? 28.0 : 25.5;
-        const lookY = isPortrait ? (isShowActive ? 19.2 : 14.5) : isShowActive ? 17.5 : 13.0;
-        desiredPosRef.current.set(0, camY, camZ);
-        desiredLookRef.current.set(0, lookY, -35.0);
+        pos.set(0, eye, distance);
       }
+      look.set(0, eye + tilt * 60, distance - 60);
+      speed = 2.3;
     }
 
-    const lerpSpeed = Math.min(1, dt * 3.2);
-    camera.position.lerp(desiredPosRef.current, lerpSpeed);
-    lookTargetRef.current.lerp(desiredLookRef.current, lerpSpeed);
+    const k = 1 - Math.exp(-speed * dt);
+    camera.position.lerp(pos, k);
+    lookTargetRef.current.lerp(look, k);
     camera.lookAt(lookTargetRef.current);
   });
 
   return (
     <group>
-      <color attach="background" args={['#030712']} />
+      <color attach="background" args={['#050814']} />
 
-      {/* Moonlight + Dynamic Firework Sky Flash */}
-      <ambientLight ref={ambientFlashRef} intensity={0.20} color="#8fb4e8" />
-      <directionalLight position={[20, 26, -32]} intensity={0.62} color="#c9ddff" />
-      <pointLight
-        ref={flashLightRef}
-        position={[0, 22, -18]}
-        intensity={0}
-        distance={140}
-        decay={1.4}
-        color="#ffd15c"
-      />
+      {/* Cool moonlight; a faint warm fill keeps the paper wrap readable on the pad */}
+      <hemisphereLight ref={ambientFlashRef} args={['#5b7bb0', '#2a2018', 0.7]} />
+      <directionalLight position={[12, 18, -20]} intensity={0.9} color="#A9C6F0" />
+      <primitive object={padLightTarget} />
+      <spotLight position={[1.8, 4.2, 1.4]} target={padLightTarget} angle={0.5} penumbra={1} intensity={16} distance={11} color="#FFD9A8" />
+      <pointLight ref={flashLightRef} position={[0, 22, -18]} intensity={0} distance={140} decay={1.6} color="#ffd15c" />
 
-      {/* Starry Sky, Moon, GLSL Ocean & Distant Korean Coastal Skyline */}
+      <Environment resolution={64} frames={1} environmentIntensity={0.35}>
+        <color attach="background" args={['#0a1122']} />
+        <Lightformer form="rect" intensity={1.6} color="#A9C6F0" position={[2, 3, -4]} scale={[4, 1.4, 1]} />
+        <Lightformer form="rect" intensity={1.6} color="#FFC98A" position={[3, 2, 3]} rotation={[0, Math.PI, 0]} scale={[2, 2, 1]} />
+      </Environment>
+
       <KoreanNightSeaBackdrop
         flashIntensityRef={flashIntensityRef}
         flashColorRef={flashColorRef}
-        oceanStartZ={-7.2}
+        flashPositionRef={flashPositionRef}
+        oceanStartZ={OCEAN_START_Z}
       />
 
-      {/* Textured Dark Coastal Sand Beach Foreground */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, 42.8]} receiveShadow>
-        <planeGeometry args={[240, 100, 24, 16]} />
+      {/* Dry sand, with a glossy wet band where the waves run up */}
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, OCEAN_START_Z + 50]} receiveShadow>
+        <planeGeometry args={[240, 100]} />
         <meshStandardMaterial
           map={sandTex.map}
           roughnessMap={sandTex.roughnessMap}
           bumpMap={sandTex.bumpMap}
-          bumpScale={0.04}
-          roughness={0.92}
-          metalness={0.04}
+          bumpScale={0.8}
+          roughness={1}
+          metalness={0}
         />
       </mesh>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.004, OCEAN_START_Z + 0.9]}>
+        <planeGeometry args={[240, 1.9]} />
+        <meshStandardMaterial color="#1B1918" roughness={0.2} metalness={0.06} envMapIntensity={1.2} transparent opacity={0.8} />
+      </mesh>
 
-      {/* Subtle Glowing Circular Launch Pad Marker on the Sand */}
-      <group position={[LAUNCH_ORIGIN[0], 0.025, LAUNCH_ORIGIN[2]]}>
+      {/* Launch pad marker */}
+      <group position={[LAUNCH_ORIGIN[0], 0.012, LAUNCH_ORIGIN[2]]}>
         <mesh
           rotation={[-Math.PI / 2, 0, 0]}
           onClick={(e) => {
             e.stopPropagation();
-            if (launchState === 'placing') {
-              onPlaceFirework();
-            }
+            if (launchState === 'placing') onPlaceFirework();
           }}
           onPointerOver={() => {
             if (launchState === 'placing') document.body.style.cursor = 'pointer';
@@ -260,39 +301,44 @@ export const NightBeachScene3D: React.FC<NightBeachScene3DProps> = ({
           }}
         >
           <circleGeometry args={[1.15, 48]} />
-          <meshBasicMaterial
-            color="#ffd15c"
-            transparent
-            opacity={launchState === 'placing' ? 0.14 : 0.04}
-            depthWrite={false}
-          />
+          <meshBasicMaterial color="#ffd15c" transparent opacity={launchState === 'placing' ? 0.1 : 0} depthWrite={false} />
         </mesh>
-
-        <mesh ref={padRingRef} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.005, 0]}>
-          <ringGeometry args={[0.88, 0.98, 48]} />
-          <meshBasicMaterial
-            color={launchState === 'placing' ? '#ffd15c' : '#8ab8ff'}
-            transparent
-            opacity={launchState === 'placing' ? 0.85 : 0.22}
-            toneMapped={false}
-            depthWrite={false}
-          />
-        </mesh>
+        {launchState === 'placing' && (
+          <mesh ref={padRingRef} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.005, 0]}>
+            <ringGeometry args={[0.9, 0.93, 64]} />
+            <meshBasicMaterial color="#ffd15c" transparent opacity={0.8} depthWrite={false} />
+          </mesh>
+        )}
       </group>
 
-      {/* Placed 3D Firework on the Beach Sand */}
-      <group ref={fireworkGroupRef} position={[LAUNCH_ORIGIN[0], LAUNCH_ORIGIN[1], LAUNCH_ORIGIN[2]]}>
-        <FireworkModel3D product={product} wrapProgress={1} showMaterialShimmer={false} />
-      </group>
+      {type === 'shell' && (
+        <group position={LAUNCH_ORIGIN}>
+          <LaunchMortar scale={sizeScale} />
+        </group>
+      )}
 
-      {/* GPU Firework Particle Show Engine */}
+      <group ref={fireworkGroupRef} position={[LAUNCH_ORIGIN[0], restY, LAUNCH_ORIGIN[2]]}>
+        <FireworkModel3D product={product} wrapProgress={1} />
+      </group>
+      <GroundContactShadows
+        position={[LAUNCH_ORIGIN[0], 0.01, LAUNCH_ORIGIN[2]]}
+        scale={3}
+        far={1}
+        blur={2}
+        opacity={0.6}
+        resolution={256}
+        frames={qualityTier === 'low' ? 60 : Infinity}
+        color="#05060a"
+      />
+
       <FireworkEngine
         product={product}
         launchTrigger={launchTrigger}
         qualityTier={qualityTier}
         slowMotion={slowMotion}
-        origin={[LAUNCH_ORIGIN[0], LAUNCH_ORIGIN[1] + 0.25, LAUNCH_ORIGIN[2]]}
+        origin={[LAUNCH_ORIGIN[0], launchY, LAUNCH_ORIGIN[2]]}
         seawardDrift={-16.8}
+        spreadScale={isPortrait ? 0.68 : 0.92}
         enableAudio
         onFlashChange={handleFlashChange}
         onApexReached={handleApexReached}
@@ -302,23 +348,18 @@ export const NightBeachScene3D: React.FC<NightBeachScene3DProps> = ({
       {cameraMode === 'free' && launchState !== 'placing' && (
         <OrbitControls
           makeDefault
-          target={[0, product.fireworkType === 'fountain' ? 4.5 : 17, -18]}
+          target={type === 'sparkler' ? [0, modelHeight * 0.8, LAUNCH_ORIGIN[2]] : [0, type === 'fountain' ? 3.8 : 15, type === 'fountain' ? LAUNCH_ORIGIN[2] : -18]}
           enablePan={false}
           enableDamping
           dampingFactor={0.07}
-          minDistance={6}
-          maxDistance={60}
+          minDistance={type === 'sparkler' ? 1.2 : 6}
+          maxDistance={type === 'sparkler' ? 6 : 60}
           maxPolarAngle={Math.PI * 0.49}
         />
       )}
 
       <EffectComposer multisampling={0}>
-        <Bloom
-          mipmapBlur
-          luminanceThreshold={0.30}
-          intensity={qualityTier === 'low' ? 1.05 : 1.48}
-          radius={0.76}
-        />
+        <Bloom mipmapBlur luminanceThreshold={0.55} intensity={qualityTier === 'low' ? 0.75 : 0.95} radius={0.7} />
       </EffectComposer>
     </group>
   );
@@ -392,7 +433,7 @@ export const NightBeachOverlay: React.FC<NightBeachOverlayProps> = ({
       const url = canvas.toDataURL('image/png');
       const a = document.createElement('a');
       a.href = url;
-      a.download = `${(product.name || 'firework').replace(/\s+/g, '_')}.png`;
+      a.download = `${getProductDisplayName(product).replace(/\s+/g, '_')}.png`;
       a.click();
       showToast('스냅샷을 저장했습니다');
     } catch {
@@ -433,7 +474,7 @@ export const NightBeachOverlay: React.FC<NightBeachOverlayProps> = ({
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = `${(product.name || 'firework').replace(/\s+/g, '_')}.webm`;
+        a.download = `${getProductDisplayName(product).replace(/\s+/g, '_')}.webm`;
         a.click();
         window.setTimeout(() => URL.revokeObjectURL(url), 4000);
         showToast('영상을 저장했습니다');
@@ -451,7 +492,7 @@ export const NightBeachOverlay: React.FC<NightBeachOverlayProps> = ({
   // Minimal corner restore button when UI is hidden (Reels/Shorts capture mode)
   if (uiHidden) {
     return (
-      <div className="pointer-events-none fixed inset-0 z-10 flex items-start justify-end px-safe pt-safe">
+      <div className="theme-night pointer-events-none fixed inset-0 z-10 flex items-start justify-end px-safe pt-safe">
         <button
           type="button"
           onClick={() => {
@@ -468,7 +509,7 @@ export const NightBeachOverlay: React.FC<NightBeachOverlayProps> = ({
   }
 
   return (
-    <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between px-safe pt-safe pb-safe">
+    <div className="theme-night pointer-events-none fixed inset-0 z-10 flex flex-col justify-between px-safe pt-safe pb-safe">
       {/* Top Bar */}
       <div className="flex items-center justify-between gap-2">
         <button

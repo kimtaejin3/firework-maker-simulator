@@ -222,138 +222,202 @@ export const FIREWORK_PATTERNS: FireworkPatternOption[] = [
   },
 ];
 
+// Palette values follow design-tokens.json `wrapperPresets`; 'kraft-natural' is the unprinted default.
 export const PACKAGING_TEMPLATES: PackagingTemplateOption[] = [
+  {
+    id: 'kraft-natural',
+    name: '무지 크래프트',
+    subtitle: '인쇄 없는 자연스러운 무광 크라프트지',
+    backgroundColor: '#C8A87E',
+    secondaryColor: '#A88659',
+    accentColor: '#8A6A42',
+    textColor: '#3A2A1A',
+    foilColor: '#D9B877',
+    paperRoughness: 0.88,
+    paperMetalness: 0,
+    foilTitle: false,
+    patternId: 'none',
+    fontFamily: '"Pretendard Variable", sans-serif',
+  },
   {
     id: 'korean-retro',
     name: '한국 레트로',
-    subtitle: '따뜻한 미색 종이와 주홍빛 인쇄 감성',
-    backgroundColor: '#f3e5c8',
-    secondaryColor: '#c83e2b',
-    accentColor: '#1f2b3d',
-    patternId: 'sunburst',
-    fontFamily: '"Noto Serif KR", Georgia, serif',
-    suggestedLogo: '特選 花火',
+    subtitle: '크림색 종이와 적·청 사선 띠의 문방구 감성',
+    backgroundColor: '#F4E4C1',
+    secondaryColor: '#D63A2F',
+    accentColor: '#1C4E80',
+    textColor: '#1A1614',
+    foilColor: '#E6B84C',
+    paperRoughness: 0.88,
+    paperMetalness: 0,
+    foilTitle: false,
+    patternId: 'stripes',
+    fontFamily: '"Pretendard Variable", sans-serif',
   },
   {
     id: 'red-traditional',
     name: '빨간 전통',
-    subtitle: '깊은 다홍빛 바탕과 금박 구름 테두리',
-    backgroundColor: '#9e1922',
-    secondaryColor: '#f2c864',
-    accentColor: '#fff2cc',
-    patternId: 'waves',
+    subtitle: '진홍 바탕에 금박 번개무늬와 이중 마름모',
+    backgroundColor: '#B81D24',
+    secondaryColor: '#7D0F14',
+    accentColor: '#F2C94C',
+    textColor: '#FFF6E0',
+    foilColor: '#F7D774',
+    paperRoughness: 0.84,
+    paperMetalness: 0,
+    foilTitle: true,
+    patternId: 'none',
     fontFamily: '"Noto Serif KR", Georgia, serif',
-    suggestedLogo: '慶祝 煙火',
   },
   {
     id: 'gold-premium',
     name: '금색 프리미엄',
-    subtitle: '샴페인 골드 광택과 아르데코 방사선',
-    backgroundColor: '#d4a84b',
-    secondaryColor: '#1a1510',
-    accentColor: '#fff3c4',
-    patternId: 'sunburst',
+    subtitle: '브러시드 샴페인 골드와 정밀 기요셰 문양',
+    backgroundColor: '#C99A3B',
+    secondaryColor: '#8C621B',
+    accentColor: '#FFF3C4',
+    textColor: '#1C140A',
+    foilColor: '#FFE484',
+    paperRoughness: 0.3,
+    paperMetalness: 0.8,
+    foilTitle: false,
+    patternId: 'none',
     fontFamily: '"Noto Serif KR", Georgia, serif',
-    suggestedLogo: 'GRAND EDITION',
   },
   {
     id: 'black-luxury',
     name: '검정 고급',
-    subtitle: '흑요석 매트 질감 위 섬세한 골드 포일',
-    backgroundColor: '#121318',
-    secondaryColor: '#e2bd6b',
-    accentColor: '#f6e2a8',
-    patternId: 'grid',
+    subtitle: '매트 블랙 위 얇은 로즈골드 박 라인',
+    backgroundColor: '#121316',
+    secondaryColor: '#1F2128',
+    accentColor: '#E0B46A',
+    textColor: '#F5EFE6',
+    foilColor: '#E5BE78',
+    paperRoughness: 0.86,
+    paperMetalness: 0,
+    foilTitle: true,
+    patternId: 'none',
     fontFamily: '"Noto Serif KR", Georgia, serif',
-    suggestedLogo: 'NOIR ATELIER',
   },
   {
     id: 'cute-character',
     name: '귀여운 캐릭터',
-    subtitle: '복숭아빛 도트와 웃는 별·달 일러스트',
-    backgroundColor: '#ffe2d6',
-    secondaryColor: '#ff7096',
-    accentColor: '#4c9aff',
+    subtitle: '버터 옐로우 도트와 웃는 꼬마 불꽃',
+    backgroundColor: '#FFE8A3',
+    secondaryColor: '#FF8FAB',
+    accentColor: '#4EA8DE',
+    textColor: '#2B213A',
+    foilColor: '#FFFFFF',
+    paperRoughness: 0.84,
+    paperMetalness: 0,
+    foilTitle: false,
     patternId: 'dots',
     fontFamily: '"Pretendard Variable", sans-serif',
-    suggestedLogo: 'POP STAR',
   },
   {
     id: 'pastel-dream',
     name: '파스텔',
-    subtitle: '라벤더·민트·피치가 어우러진 몽환 수채화',
-    backgroundColor: '#e5dcf9',
-    secondaryColor: '#98e2d5',
-    accentColor: '#ff9ec4',
+    subtitle: '라벤더·스카이·피치 수채 워시와 반짝이',
+    backgroundColor: '#E9D8FD',
+    secondaryColor: '#BDE0FE',
+    accentColor: '#FFC8DD',
+    textColor: '#3D315B',
+    foilColor: '#FFFFFF',
+    paperRoughness: 0.83,
+    paperMetalness: 0,
+    foilTitle: false,
     patternId: 'stars',
     fontFamily: '"Pretendard Variable", sans-serif',
-    suggestedLogo: 'DREAM SKY',
   },
   {
     id: 'neon-cyber',
     name: '네온',
-    subtitle: '사이버 인디고 그리드와 마젠타·시안 광선',
-    backgroundColor: '#0e0b24',
-    secondaryColor: '#ff2bd6',
-    accentColor: '#24f0ff',
-    patternId: 'grid',
+    subtitle: '딥 바이올렛 위 시안·마젠타 튜브 라인',
+    backgroundColor: '#0A0618',
+    secondaryColor: '#1B0F3A',
+    accentColor: '#00F5D4',
+    textColor: '#FFFFFF',
+    foilColor: '#FF2E93',
+    paperRoughness: 0.82,
+    paperMetalness: 0,
+    foilTitle: false,
+    patternId: 'none',
     fontFamily: '"Pretendard Variable", sans-serif',
-    suggestedLogo: 'CYBER NOVA',
   },
   {
     id: 'cosmic-space',
     name: '우주',
-    subtitle: '성운 그라데이션과 별자리·토성 모티프',
-    backgroundColor: '#0b122b',
-    secondaryColor: '#7b5cff',
-    accentColor: '#ffe07d',
+    subtitle: '성운 워시와 점선 별자리, 고리 행성',
+    backgroundColor: '#0B1026',
+    secondaryColor: '#241B52',
+    accentColor: '#7DD3FC',
+    textColor: '#F8FAFC',
+    foilColor: '#FDE047',
+    paperRoughness: 0.83,
+    paperMetalness: 0,
+    foilTitle: false,
     patternId: 'stars',
     fontFamily: '"Pretendard Variable", sans-serif',
-    suggestedLogo: 'COSMOS LAB',
   },
   {
     id: 'christmas',
     name: '크리스마스',
-    subtitle: '딥 그린·크림슨 리본과 겨울 눈꽃 패턴',
-    backgroundColor: '#134734',
-    secondaryColor: '#c92a35',
-    accentColor: '#f5d27a',
-    patternId: 'stripes',
+    subtitle: '딥 그린 바탕에 크림슨 리본과 눈송이',
+    backgroundColor: '#14452F',
+    secondaryColor: '#A61C28',
+    accentColor: '#F5D061',
+    textColor: '#FFFDF7',
+    foilColor: '#F9E08D',
+    paperRoughness: 0.85,
+    paperMetalness: 0,
+    foilTitle: false,
+    patternId: 'none',
     fontFamily: '"Noto Serif KR", Georgia, serif',
-    suggestedLogo: 'WINTER NOEL',
   },
   {
     id: 'new-year',
     name: '새해 기념',
-    subtitle: '짙은 남색 밤하늘 위 황금 해돋이와 축포',
-    backgroundColor: '#101d3b',
-    secondaryColor: '#f5c451',
-    accentColor: '#ff6b57',
+    subtitle: '미드나잇 네이비 위 코랄 해돋이와 금빛 물결',
+    backgroundColor: '#10203D',
+    secondaryColor: '#E85D3F',
+    accentColor: '#F9C74F',
+    textColor: '#FFF8EB',
+    foilColor: '#FFD166',
+    paperRoughness: 0.84,
+    paperMetalness: 0,
+    foilTitle: false,
     patternId: 'sunburst',
-    fontFamily: '"Noto Serif KR", Georgia, serif',
-    suggestedLogo: 'HAPPY 2027',
+    fontFamily: '"Pretendard Variable", sans-serif',
   },
   {
     id: 'korean-dancheong',
     name: '한국 전통 문양',
-    subtitle: '오방색 단청 연꽃과 전통 격자 테두리',
-    backgroundColor: '#1a4a44',
-    secondaryColor: '#d9483b',
-    accentColor: '#f2c14e',
+    subtitle: '쪽빛 바탕에 오방색 단청 띠와 운문',
+    backgroundColor: '#1B3B5A',
+    secondaryColor: '#C83E37',
+    accentColor: '#E8B949',
+    textColor: '#FAF4E6',
+    foilColor: '#E8B949',
+    paperRoughness: 0.86,
+    paperMetalness: 0,
+    foilTitle: false,
     patternId: 'dancheong',
     fontFamily: '"Noto Serif KR", Georgia, serif',
-    suggestedLogo: '丹靑 花火',
   },
   {
     id: 'minimal-studio',
     name: '미니멀',
-    subtitle: '갤러리 오프화이트 종이와 모던 타이포그래피',
-    backgroundColor: '#f4f2ec',
-    secondaryColor: '#1d1f24',
-    accentColor: '#d96b38',
+    subtitle: '넓은 여백의 오프화이트 종이와 헤어라인',
+    backgroundColor: '#F3EFE6',
+    secondaryColor: '#E2DBD0',
+    accentColor: '#1C1B19',
+    textColor: '#1C1B19',
+    foilColor: '#9A8F80',
+    paperRoughness: 0.89,
+    paperMetalness: 0,
+    foilTitle: false,
     patternId: 'none',
     fontFamily: '"Pretendard Variable", sans-serif',
-    suggestedLogo: 'STUDIO 01',
   },
 ];
 
@@ -372,54 +436,76 @@ export const STICKER_LIBRARY: StickerLibraryOption[] = [
   { id: 'sun', emoji: '☀', label: '해돋이', accentColor: '#ff9642' },
 ];
 
-export const FIREWORK_TYPE_INFO: Record<
-  FireworkType,
-  { name: string; subtitle: string; badge: string }
-> = {
-  rocket: {
-    name: '로켓형',
-    subtitle: '우아한 궤적으로 솟아올라 상공에서 화려하게 개화하는 클래식 폭죽',
-    badge: 'SKY ROCKET',
-  },
-  fountain: {
-    name: '분수형',
-    subtitle: '해변 위에서 다채로운 빛줄기와 금빛 불티를 풍성하게 뿜어내는 분수 폭죽',
-    badge: 'FOUNTAIN',
-  },
-  grand: {
-    name: '대형 연발형',
-    subtitle: '3단계 피날레 연출로 밤바다 전체를 압도하는 프리미엄 멀티 케이크 폭죽',
-    badge: 'GRAND FINALE',
-  },
+export const FIREWORK_TYPE_INFO: Record<FireworkType, { name: string; subtitle: string }> = {
+  rocket: { name: '로켓형', subtitle: '곡선을 그리며 솟아올라 상공에서 피어나는 클래식 폭죽' },
+  fountain: { name: '분수형', subtitle: '모래 위에서 빛줄기와 불티를 풍성하게 뿜어내는 폭죽' },
+  grand: { name: '대형', subtitle: '연속 발사와 금빛 피날레로 하늘을 채우는 멀티샷 폭죽' },
+  shell: { name: '불꽃탄', subtitle: '발사통에서 솟아올라 가장 크고 선명하게 터지는 구형 폭죽' },
+  candle: { name: '연발관', subtitle: '여섯 개의 빛 구슬이 리듬감 있게 이어지는 폭죽' },
+  sparkler: { name: '손불꽃', subtitle: '가까이에서 즐기는 섬세한 금빛·은빛 불꽃' },
 };
 
+export const FIREWORK_TYPE_ORDER: FireworkType[] = [
+  'rocket',
+  'fountain',
+  'grand',
+  'shell',
+  'candle',
+  'sparkler',
+];
+
+/** Name shown in the UI: the user's own name, or e.g. "나만의 불꽃탄 #001" when left blank. */
+export function getProductDisplayName(
+  product: Pick<FireworkProduct, 'name' | 'packagingDesign' | 'fireworkType' | 'collectionNumber'>,
+): string {
+  return (
+    product.packagingDesign.productName.trim() ||
+    product.name.trim() ||
+    `나만의 ${FIREWORK_TYPE_INFO[product.fireworkType].name} ${product.collectionNumber}`
+  );
+}
+
+/**
+ * Surface finishes scale the roughness baked into the wrap maps, so foil and paper keep
+ * their relative contrast. `paperMetalness` is a floor applied to unprinted paper.
+ */
 export const SURFACE_FINISH_INFO: Record<
   SurfaceFinish,
-  { name: string; subtitle: string; roughness: number; metalness: number }
+  {
+    name: string;
+    subtitle: string;
+    roughnessScale: number;
+    paperMetalness: number;
+    clearcoat: number;
+  }
 > = {
   kraft: {
     name: '크라프트 종이',
     subtitle: '따뜻한 공방 감성의 자연스러운 종이 질감',
-    roughness: 0.88,
-    metalness: 0.02,
+    roughnessScale: 1,
+    paperMetalness: 0,
+    clearcoat: 0,
   },
   matte: {
     name: '매트 코팅',
     subtitle: '차분하고 고급스러운 무광 아트지 마감',
-    roughness: 0.72,
-    metalness: 0.05,
+    roughnessScale: 0.86,
+    paperMetalness: 0,
+    clearcoat: 0,
   },
   glossy: {
     name: '글로시 광택',
     subtitle: '조명을 반사하는 선명한 유광 라미네이트',
-    roughness: 0.26,
-    metalness: 0.12,
+    roughnessScale: 0.62,
+    paperMetalness: 0,
+    clearcoat: 0.7,
   },
   metallic: {
     name: '메탈릭 포일',
-    subtitle: '화려하게 빛나는 프리미엄 금속박 마감',
-    roughness: 0.3,
-    metalness: 0.72,
+    subtitle: '은은하게 빛나는 펄 금속박 마감',
+    roughnessScale: 0.52,
+    paperMetalness: 0.5,
+    clearcoat: 0.15,
   },
 };
 
@@ -574,7 +660,7 @@ export function evaluateFirework(product: FireworkProduct): FireworkScore {
 
   // 4. 연출 완성도 (Showmanship)
   const typeBonus =
-    product.fireworkType === 'grand' ? 12 : product.fireworkType === 'rocket' ? 8 : 9;
+    { rocket: 8, fountain: 9, grand: 12, shell: 11, candle: 9, sparkler: 8 }[product.fireworkType];
   const sizeBonus =
     product.sizePreset === 'grand' ? 5 : product.sizePreset === 'standard' ? 3 : 2;
   const showmanship = clampScore(
@@ -610,7 +696,7 @@ export function evaluateFirework(product: FireworkProduct): FireworkScore {
   );
 
   // 6. 독창성 (Originality)
-  const isDefaultName = product.name.trim() === '2027 GOLDEN NIGHT';
+  const isDefaultName = product.name.trim() === '';
   const uniqueMaterials = new Set(product.virtualMaterialIds).size;
   const patternOriginality =
     product.pattern === 'custom'
@@ -669,4 +755,10 @@ export function evaluateFirework(product: FireworkProduct): FireworkScore {
     grade,
     comment,
   };
+}
+
+/** `object-position` that keeps the firework in view when a tall screenshot is cropped to a card */
+export function getPreviewFocus(product: FireworkProduct): string {
+  if (!product.launchSnapshot) return '50% 45%';
+  return product.fireworkType === 'fountain' ? '50% 48%' : '50% 27%';
 }

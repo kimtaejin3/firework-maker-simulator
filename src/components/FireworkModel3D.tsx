@@ -1,539 +1,413 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
+import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
+import { PACKAGING_TEMPLATES, SIZE_PRESET_INFO, SURFACE_FINISH_INFO, VIRTUAL_MATERIALS } from '../data/catalog';
 import {
-  SIZE_PRESET_INFO,
-  SURFACE_FINISH_INFO,
-  VIRTUAL_MATERIALS,
-} from '../data/catalog';
-import {
-  disposePackagingTextures,
   generatePackagingTextures,
+  type PackagingTextureBundle,
 } from '../packaging/textureGenerator';
-import {
-  getBrushedMetalTextures,
-  getPaperFiberTextures,
-  getWoodWorkbenchTextures,
-} from '../utils/proceduralTextures';
-import type { FireworkProduct, FireworkType } from '../types/firework';
+import { getSmokePuffTexture } from '../utils/proceduralTextures';
+import type { FireworkProduct, FireworkType, SizePreset } from '../types/firework';
 
-interface BodyDimensions {
-  topRadius: number;
-  bottomRadius: number;
+interface FireworkModelInfo {
+  url: string;
+  /** Overall height and widest radius in metres, before the size preset */
   height: number;
-  bodyCenterY: number;
+  radius: number;
+  /** Where the effect leaves the model */
+  emitY: number;
+  /** Fixings that are applied over the finished wrap */
+  overWrapParts: string[];
 }
 
-function getBodyDimensions(type: FireworkType): BodyDimensions {
-  switch (type) {
-    case 'rocket':
-      return {
-        topRadius: 0.24,
-        bottomRadius: 0.24,
-        height: 1.18,
-        bodyCenterY: 0.92,
-      };
-    case 'fountain':
-      return {
-        topRadius: 0.175,
-        bottomRadius: 0.34,
-        height: 1.06,
-        bodyCenterY: 0.66,
-      };
-    case 'grand':
-      return {
-        topRadius: 0.56,
-        bottomRadius: 0.58,
-        height: 0.92,
-        bodyCenterY: 0.58,
-      };
-  }
-}
-
-interface WrappingPaperSheetProps {
-  dimensions: BodyDimensions;
-  wrapProgress: number;
-  map: THREE.CanvasTexture;
-  roughnessMap: THREE.CanvasTexture;
-  roughness: number;
-  metalness: number;
-}
-
-const SHEET_SEGS_U = 48;
-const SHEET_SEGS_V = 12;
-
-function easeInOutCubic(t: number): number {
-  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
-}
-
-const WrappingPaperSheet: React.FC<WrappingPaperSheetProps> = ({
-  dimensions,
-  wrapProgress,
-  map,
-  roughnessMap,
-  roughness,
-  metalness,
-}) => {
-  const geometry = useMemo(() => {
-    const geom = new THREE.PlaneGeometry(1, 1, SHEET_SEGS_U, SHEET_SEGS_V);
-    return geom;
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      geometry.dispose();
-    };
-  }, [geometry]);
-
-  // Morph sheet smoothly from a flat artisan wrapping paper sheet into a tight cylinder/cone around the casing
-  useEffect(() => {
-    const p = Math.max(0, Math.min(1, wrapProgress));
-    const eased = easeInOutCubic(p);
-
-    const pos = geometry.attributes.position as THREE.BufferAttribute;
-    const uv = geometry.attributes.uv as THREE.BufferAttribute;
-
-    const { topRadius, bottomRadius, height, bodyCenterY } = dimensions;
-    const midR = (topRadius + bottomRadius) * 0.5 + 0.014;
-    const fullArcWidth = Math.PI * 2.03 * midR;
-
-    // Swept angular span grows smoothly from near-flat (0.14 rad) to full wrap (2π + tiny overlap)
-    const sweepAngle = 0.14 + eased * (Math.PI * 2.03 - 0.14);
-    const flatLiftZ = (1 - eased) * (midR + 0.22);
-
-    for (let i = 0; i < pos.count; i++) {
-      const u = uv.getX(i); // 0..1 across width (u=0.5 is front hero center)
-      const v = uv.getY(i); // 0..1 bottom to top
-
-      const localY = (v - 0.5) * height + bodyCenterY;
-      const targetR = bottomRadius + (topRadius - bottomRadius) * v + 0.014;
-
-      // Distance from center along paper width
-      const centeredU = u - 0.5; // -0.5..+0.5
-      // At eased=0: sheet extends gracefully along X in front/side; as eased->1 it hugs around Z+ centered at angle 0
-      const arcR = fullArcWidth / sweepAngle;
-      const theta = centeredU * sweepAngle;
-
-      // Natural paper curl lifting slightly at outer edges when unwrapped
-      const edgeCurl = (1 - eased) * Math.pow(Math.abs(centeredU) * 2, 2.2) * 0.14;
-
-      const x = Math.sin(theta) * arcR;
-      const zCurve = Math.cos(theta) * arcR - (arcR - targetR);
-      const z = zCurve + flatLiftZ - edgeCurl;
-
-      // Subtle tilt as the sheet rises from table to hug the body
-      const dropY = (1 - eased) * -0.06 * Math.abs(centeredU);
-
-      pos.setXYZ(i, x, localY + dropY, z);
-    }
-
-    pos.needsUpdate = true;
-    geometry.computeVertexNormals();
-  }, [dimensions, wrapProgress, geometry]);
-
-  return (
-    <mesh geometry={geometry} castShadow receiveShadow>
-      <meshStandardMaterial
-        map={map}
-        roughnessMap={roughnessMap}
-        roughness={roughness}
-        metalness={metalness}
-        side={THREE.DoubleSide}
-      />
-    </mesh>
-  );
+export const FIREWORK_MODEL_INFO: Record<FireworkType, FireworkModelInfo> = {
+  rocket: { url: '/models/firework_rocket.glb', height: 1.83, radius: 0.12, emitY: 1.05, overWrapParts: ['PaperTape'] },
+  fountain: { url: '/models/firework_fountain.glb', height: 1.31, radius: 0.33, emitY: 1.12, overWrapParts: ['BaseTape'] },
+  grand: { url: '/models/firework_grand.glb', height: 0.68, radius: 0.56, emitY: 0.66, overWrapParts: ['PaperTape'] },
+  shell: { url: '/models/firework_shell.glb', height: 0.87, radius: 0.35, emitY: 0.4, overWrapParts: [] },
+  candle: { url: '/models/firework_candle.glb', height: 1.7, radius: 0.1, emitY: 1.56, overWrapParts: [] },
+  sparkler: { url: '/models/firework_sparkler.glb', height: 1.38, radius: 0.18, emitY: 1.3, overWrapParts: [] },
 };
 
+for (const info of Object.values(FIREWORK_MODEL_INFO)) {
+  useGLTF.preload(info.url, false, false);
+}
+
+export function getFireworkSize(type: FireworkType, sizePreset: SizePreset) {
+  const { height, radius, emitY } = FIREWORK_MODEL_INFO[type];
+  const scale = SIZE_PRESET_INFO[sizePreset].scale;
+  return { scale, height: height * scale, radius: radius * scale, emitY: emitY * scale };
+}
+
+// ---------------------------------------------------------------------------
+// Curling paper sheet
+// ---------------------------------------------------------------------------
+const SHEET_U = 96;
+const SHEET_V = 14;
+const PAPER_LIFT = 0.005;
+
+interface WrapTarget {
+  /** Body surface positions on a regular (u, v) grid, lifted slightly off the body */
+  positions: Float32Array;
+  /** Unrolled width of each row */
+  rowLength: Float32Array;
+}
+
+/** Resamples the WrapSurface mesh onto a regular UV grid so the sheet fits any body shape. */
+function sampleWrapSurface(geometry: THREE.BufferGeometry): WrapTarget {
+  const pos = geometry.attributes.position;
+  const nor = geometry.attributes.normal;
+  const uv = geometry.attributes.uv;
+  const index = geometry.index;
+  const cols = SHEET_U + 1;
+  const rows = SHEET_V + 1;
+  const positions = new Float32Array(cols * rows * 3);
+
+  const triCount = (index ? index.count : pos.count) / 3;
+  const eps = 1e-3;
+  for (let t = 0; t < triCount; t++) {
+    const a = index ? index.getX(t * 3) : t * 3;
+    const b = index ? index.getX(t * 3 + 1) : t * 3 + 1;
+    const c = index ? index.getX(t * 3 + 2) : t * 3 + 2;
+    const ua = uv.getX(a);
+    const va = uv.getY(a);
+    const ub = uv.getX(b);
+    const vb = uv.getY(b);
+    const uc = uv.getX(c);
+    const vc = uv.getY(c);
+    const det = (vb - vc) * (ua - uc) + (uc - ub) * (va - vc);
+    if (Math.abs(det) < 1e-10) continue;
+
+    const i0 = Math.max(0, Math.ceil((Math.min(ua, ub, uc) - eps) * SHEET_U));
+    const i1 = Math.min(SHEET_U, Math.floor((Math.max(ua, ub, uc) + eps) * SHEET_U));
+    const j0 = Math.max(0, Math.ceil((Math.min(va, vb, vc) - eps) * SHEET_V));
+    const j1 = Math.min(SHEET_V, Math.floor((Math.max(va, vb, vc) + eps) * SHEET_V));
+    for (let j = j0; j <= j1; j++) {
+      for (let i = i0; i <= i1; i++) {
+        const u = i / SHEET_U;
+        const v = j / SHEET_V;
+        const wa = ((vb - vc) * (u - uc) + (uc - ub) * (v - vc)) / det;
+        const wb = ((vc - va) * (u - uc) + (ua - uc) * (v - vc)) / det;
+        const wc = 1 - wa - wb;
+        if (wa < -0.02 || wb < -0.02 || wc < -0.02) continue;
+        const o = (j * cols + i) * 3;
+        positions[o] =
+          pos.getX(a) * wa + pos.getX(b) * wb + pos.getX(c) * wc +
+          (nor.getX(a) * wa + nor.getX(b) * wb + nor.getX(c) * wc) * PAPER_LIFT;
+        positions[o + 1] = pos.getY(a) * wa + pos.getY(b) * wb + pos.getY(c) * wc;
+        positions[o + 2] =
+          pos.getZ(a) * wa + pos.getZ(b) * wb + pos.getZ(c) * wc +
+          (nor.getZ(a) * wa + nor.getZ(b) * wb + nor.getZ(c) * wc) * PAPER_LIFT;
+      }
+    }
+  }
+
+  const rowLength = new Float32Array(rows);
+  for (let j = 0; j < rows; j++) {
+    for (let i = 0; i < SHEET_U; i++) {
+      const o = (j * cols + i) * 3;
+      rowLength[j] += Math.hypot(positions[o + 3] - positions[o], positions[o + 5] - positions[o + 2]);
+    }
+  }
+  return { positions, rowLength };
+}
+
+function createSheetGeometry(): THREE.BufferGeometry {
+  const cols = SHEET_U + 1;
+  const rows = SHEET_V + 1;
+  const uvs = new Float32Array(cols * rows * 2);
+  const indices: number[] = [];
+  for (let j = 0; j < rows; j++) {
+    for (let i = 0; i < cols; i++) {
+      uvs[(j * cols + i) * 2] = i / SHEET_U;
+      uvs[(j * cols + i) * 2 + 1] = j / SHEET_V;
+      if (i < SHEET_U && j < SHEET_V) {
+        const a = j * cols + i;
+        indices.push(a, a + cols, a + 1, a + 1, a + cols, a + cols + 1);
+      }
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(cols * rows * 3), 3));
+  geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geometry.setIndex(indices);
+  return geometry;
+}
+
+/**
+ * The front of the sheet is pressed onto the body first. The pressed region then spreads to
+ * the back while the free wings leave it tangentially with a gentle paper curl.
+ */
+function updateSheet(geometry: THREE.BufferGeometry, target: WrapTarget, progress: number): void {
+  const attr = geometry.attributes.position as THREE.BufferAttribute;
+  const cols = SHEET_U + 1;
+  const { positions, rowLength } = target;
+  const p = THREE.MathUtils.clamp(progress, 0, 1);
+
+  const contact = 0.03 + 0.47 * THREE.MathUtils.smoothstep(p, 0.04, 1);
+  const approach = 1 - THREE.MathUtils.smoothstep(p, 0, 0.16);
+  const curlAngle = 0.5 + 1.1 * p;
+
+  const sample = (j: number, u: number, axis: 0 | 1 | 2) => {
+    const f = THREE.MathUtils.clamp(u, 0, 1) * SHEET_U;
+    const i = Math.min(SHEET_U - 1, Math.floor(f));
+    const o = (j * cols + i) * 3 + axis;
+    return positions[o] + (positions[o + 3] - positions[o]) * (f - i);
+  };
+
+  for (let j = 0; j <= SHEET_V; j++) {
+    const length = rowLength[j];
+    for (let i = 0; i <= SHEET_U; i++) {
+      const u = i / SHEET_U;
+      const side = u < 0.5 ? -1 : 1;
+      const free = Math.abs(u - 0.5) - contact;
+      let x: number;
+      let z: number;
+      const y = sample(j, u, 1);
+
+      if (free <= 0) {
+        x = sample(j, u, 0);
+        z = sample(j, u, 2);
+      } else {
+        const edge = 0.5 + side * contact;
+        const back = edge - side * 0.012;
+        const ex = sample(j, edge, 0);
+        const ez = sample(j, edge, 2);
+        let tx = ex - sample(j, back, 0);
+        let tz = ez - sample(j, back, 2);
+        const tl = Math.hypot(tx, tz) || 1;
+        tx /= tl;
+        tz /= tl;
+        // Inward direction: the tangent turned towards the body
+        const nx = tz * side;
+        const nz = -tx * side;
+        const s = free * length;
+        const wing = Math.max(1e-4, (0.5 - contact) * length);
+        const k = curlAngle / wing;
+        const forward = Math.sin(s * k) / k;
+        const inward = (1 - Math.cos(s * k)) / k;
+        x = ex + tx * forward + nx * inward;
+        z = ez + tz * forward + nz * inward;
+      }
+      attr.setXYZ(j * cols + i, x, y, z + approach * 0.22);
+    }
+  }
+  attr.needsUpdate = true;
+  geometry.computeVertexNormals();
+  geometry.computeBoundingSphere();
+}
+
+// ---------------------------------------------------------------------------
+// Model
+// ---------------------------------------------------------------------------
 export interface FireworkModel3DProps {
   product: FireworkProduct;
   wrapProgress?: number;
   position?: [number, number, number];
   rotation?: [number, number, number];
   scale?: number;
-  animateIdle?: boolean;
   showMaterialShimmer?: boolean;
   castShadow?: boolean;
+  /** Small turned-wood foot that holds the rocket's stick upright on the bench */
+  showStand?: boolean;
 }
 
-export const FireworkModel3D: React.FC<FireworkModel3DProps> = ({
+function usePackagingTextures(product: FireworkProduct): PackagingTextureBundle {
+  const { packagingDesign, fireworkType, surfaceFinish } = product;
+  const [bundle, setBundle] = useState<PackagingTextureBundle>(() =>
+    generatePackagingTextures(packagingDesign, {
+      fireworkType,
+      paperMetalness: SURFACE_FINISH_INFO[surfaceFinish].paperMetalness,
+    }),
+  );
+  const builtFor = useRef({ packagingDesign, fireworkType, surfaceFinish });
+
+  useLayoutEffect(() => {
+    const last = builtFor.current;
+    if (
+      last.packagingDesign === packagingDesign &&
+      last.fireworkType === fireworkType &&
+      last.surfaceFinish === surfaceFinish
+    ) {
+      return;
+    }
+    builtFor.current = { packagingDesign, fireworkType, surfaceFinish };
+    setBundle(
+      generatePackagingTextures(packagingDesign, {
+        fireworkType,
+        paperMetalness: SURFACE_FINISH_INFO[surfaceFinish].paperMetalness,
+      }),
+    );
+  }, [packagingDesign, fireworkType, surfaceFinish]);
+
+  useEffect(() => () => bundle.dispose(), [bundle]);
+  return bundle;
+}
+
+const FireworkModelContent: React.FC<FireworkModel3DProps> = ({
   product,
   wrapProgress = 1,
   position = [0, 0, 0],
   rotation = [0, 0, 0],
   scale = 1,
-  animateIdle = false,
-  showMaterialShimmer = true,
+  showMaterialShimmer = false,
   castShadow = true,
+  showStand = false,
 }) => {
-  const groupRef = useRef<THREE.Group>(null);
-  const shimmerGroupRef = useRef<THREE.Group>(null);
-  const [, setTextureVersion] = useState(0);
-
-  const dims = useMemo(() => getBodyDimensions(product.fireworkType), [product.fireworkType]);
+  const info = FIREWORK_MODEL_INFO[product.fireworkType];
+  const { scene } = useGLTF(info.url, false, false);
+  const textures = usePackagingTextures(product);
   const finish = SURFACE_FINISH_INFO[product.surfaceFinish];
-  const sizeScale = SIZE_PRESET_INFO[product.sizePreset].scale * scale;
 
-  // Procedural studio PBR micro-textures
-  const paperMicro = useMemo(() => getPaperFiberTextures(), []);
-  const metalMicro = useMemo(() => getBrushedMetalTextures(), []);
-  const woodTex = useMemo(() => getWoodWorkbenchTextures(), []);
+  const shimmerRef = useRef<THREE.Group>(null);
+  const sheetRef = useRef<THREE.Group>(null);
+  const shownProgress = useRef(wrapProgress);
+  const [wrapped, setWrapped] = useState(wrapProgress >= 0.995);
 
-  // Generate high-res 1024x1024 CanvasTexture bundle whenever packaging design changes
-  const packagingKey = useMemo(
-    () =>
-      JSON.stringify({
-        design: product.packagingDesign,
-        num: product.collectionNumber,
-      }),
-    [product.packagingDesign, product.collectionNumber],
-  );
+  // Clone the scene graph and its materials so instances never share mutable state
+  const model = useMemo(() => {
+    const root = scene.clone(true);
+    const owned: THREE.Material[] = [];
+    const overWrap: THREE.Object3D[] = [];
+    let wrapMesh: THREE.Mesh | null = null;
+    root.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      mesh.material = (mesh.material as THREE.Material).clone();
+      owned.push(mesh.material as THREE.Material);
+      if (mesh.name === 'WrapSurface') wrapMesh = mesh;
+      if (info.overWrapParts.includes(mesh.name)) overWrap.push(mesh);
+    });
+    if (!wrapMesh) throw new Error(`WrapSurface missing in ${info.url}`);
+    const surface: THREE.Mesh = wrapMesh;
+    const kraft = surface.material as THREE.MeshStandardMaterial;
+    // Keeps the authored paper normal map under the printed design
+    const printed = new THREE.MeshPhysicalMaterial({
+      normalMap: kraft.normalMap,
+      normalScale: kraft.normalScale.clone(),
+      roughness: 1,
+      metalness: 1,
+      sheenColor: new THREE.Color('#fff1dc'),
+      sheenRoughness: 0.7,
+      // Uncoated stock: keeps black and navy papers from greying out under the lamp
+      specularIntensity: 0.5,
+    });
+    owned.push(printed);
+    return { root, surface, kraft, printed, overWrap, owned, target: sampleWrapSurface(surface.geometry) };
+  }, [scene, info]);
 
-  const packagingTextures = useMemo(() => {
-    return generatePackagingTextures(
-      product.packagingDesign,
-      product.collectionNumber,
-      () => setTextureVersion((v) => v + 1),
-    );
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [packagingKey]);
+  useEffect(() => () => model.owned.forEach((m) => m.dispose()), [model]);
 
-  useEffect(() => {
-    return () => {
-      disposePackagingTextures(packagingTextures);
-    };
-  }, [packagingTextures]);
+  useLayoutEffect(() => {
+    model.root.traverse((obj) => {
+      obj.castShadow = castShadow;
+      obj.receiveShadow = true;
+    });
+  }, [model, castShadow]);
 
-  // Accent color derived from selected virtual materials or packaging secondary color
-  const shimmerColors = useMemo(() => {
-    const list = product.virtualMaterialIds
-      .map((id) => VIRTUAL_MATERIALS.find((m) => m.id === id)?.color)
-      .filter((c): c is string => Boolean(c));
-    return list;
-  }, [product.virtualMaterialIds]);
+  useLayoutEffect(() => {
+    const { printed } = model;
+    printed.map = textures.map;
+    printed.roughnessMap = textures.roughnessMap;
+    printed.metalnessMap = textures.metalnessMap;
+    printed.roughness = finish.roughnessScale;
+    // Metallic stock has almost no diffuse colour, so it needs brighter surroundings to mirror
+    const stock = PACKAGING_TEMPLATES.find((t) => t.id === product.packagingDesign.templateId);
+    const isMetallic = Math.max(stock?.paperMetalness ?? 0, finish.paperMetalness) > 0.5;
+    printed.envMapIntensity = isMetallic ? 2.4 : 1;
+    printed.clearcoat = finish.clearcoat;
+    printed.clearcoatRoughness = 0.22;
+    printed.sheen = finish.clearcoat > 0 ? 0 : 0.04;
+    printed.needsUpdate = true;
+  }, [model, textures, finish, product.packagingDesign.templateId]);
 
-  const trimColor = product.packagingDesign.secondaryColor || '#e2bd6b';
-  const isFullyWrapped = wrapProgress >= 0.995;
+  useLayoutEffect(() => {
+    model.surface.material = wrapped ? model.printed : model.kraft;
+    model.overWrap.forEach((part) => {
+      part.visible = wrapped;
+    });
+  }, [model, wrapped]);
 
-  useFrame((state, delta) => {
-    if (animateIdle && groupRef.current) {
-      groupRef.current.rotation.y += delta * 0.28;
-      groupRef.current.position.y =
-        position[1] + Math.sin(state.clock.elapsedTime * 1.4) * 0.025;
+  const sheetGeometry = useMemo(createSheetGeometry, []);
+  useEffect(() => () => sheetGeometry.dispose(), [sheetGeometry]);
+  useLayoutEffect(() => {
+    updateSheet(sheetGeometry, model.target, shownProgress.current);
+  }, [sheetGeometry, model]);
+
+  useFrame((_, delta) => {
+    if (shimmerRef.current) shimmerRef.current.rotation.y += delta * 0.5;
+
+    // Ease towards the requested progress so taps and slider jumps still curl smoothly
+    if (Math.abs(shownProgress.current - wrapProgress) > 1e-4) {
+      const next = THREE.MathUtils.damp(shownProgress.current, wrapProgress, 6.5, Math.min(delta, 0.05));
+      shownProgress.current = Math.abs(next - wrapProgress) < 0.003 ? wrapProgress : next;
+      updateSheet(sheetGeometry, model.target, shownProgress.current);
     }
-    if (shimmerGroupRef.current && shimmerColors.length > 0) {
-      shimmerGroupRef.current.rotation.y += delta * 0.65;
-    }
+    const done = shownProgress.current >= 0.995;
+    if (done !== wrapped) setWrapped(done);
+    if (sheetRef.current) sheetRef.current.visible = !done;
   });
 
-  // Bare kraft casing appearance (visible while wrapping)
-  const bareKraftColor = '#c8a77e';
+  const shimmerColors = useMemo(
+    () =>
+      product.virtualMaterialIds
+        .map((id) => VIRTUAL_MATERIALS.find((m) => m.id === id)?.color)
+        .filter((c): c is string => Boolean(c)),
+    [product.virtualMaterialIds],
+  );
 
   return (
-    <group ref={groupRef} position={position} rotation={rotation} scale={sizeScale}>
-      {/* ================================================================= */}
-      {/* ROCKET MODEL                                                      */}
-      {/* ================================================================= */}
-      {product.fireworkType === 'rocket' && (
-        <group>
-          {/* Main cylindrical casing (rotated PI so u=0.5 front label faces +Z) */}
-          <mesh
-            position={[0, dims.bodyCenterY, 0]}
-            rotation={[0, Math.PI, 0]}
-            castShadow={castShadow}
-            receiveShadow
-          >
-            <cylinderGeometry args={[dims.topRadius, dims.bottomRadius, dims.height, 40, 1, false]} />
-            {isFullyWrapped ? (
-              <meshStandardMaterial
-                map={packagingTextures.map}
-                roughnessMap={packagingTextures.roughnessMap}
-                bumpMap={paperMicro.bumpMap}
-                bumpScale={0.004}
-                roughness={finish.roughness}
-                metalness={finish.metalness}
-              />
-            ) : (
-              <meshStandardMaterial
-                color={bareKraftColor}
-                roughnessMap={paperMicro.roughnessMap}
-                bumpMap={paperMicro.bumpMap}
-                bumpScale={0.006}
-                roughness={0.9}
-                metalness={0.02}
-              />
-            )}
-          </mesh>
+    <group
+      position={position}
+      rotation={rotation}
+      scale={SIZE_PRESET_INFO[product.sizePreset].scale * scale}
+    >
+      <primitive object={model.root} dispose={null} />
 
-          {/* Tapered aerodynamic nose cone */}
-          <mesh position={[0, dims.bodyCenterY + dims.height / 2 + 0.29, 0]} castShadow={castShadow}>
-            <coneGeometry args={[dims.topRadius + 0.015, 0.58, 40]} />
-            <meshStandardMaterial
-              color={product.baseColor}
-              roughnessMap={
-                product.surfaceFinish === 'metallic'
-                  ? metalMicro.roughnessMap
-                  : paperMicro.roughnessMap
-              }
-              roughness={Math.max(0.22, finish.roughness - 0.14)}
-              metalness={Math.min(0.85, finish.metalness + 0.22)}
-            />
-          </mesh>
-
-          {/* Metallic nose tip finial */}
-          <mesh position={[0, dims.bodyCenterY + dims.height / 2 + 0.58, 0]} castShadow={castShadow}>
-            <sphereGeometry args={[0.028, 16, 16]} />
-            <meshStandardMaterial color={trimColor} roughness={0.25} metalness={0.85} />
-          </mesh>
-
-          {/* Upper & lower metallic stabilizer collars */}
-          <mesh position={[0, dims.bodyCenterY + dims.height / 2 + 0.01, 0]} castShadow={castShadow}>
-            <cylinderGeometry args={[dims.topRadius + 0.02, dims.topRadius + 0.02, 0.048, 36]} />
-            <meshStandardMaterial
-              color={trimColor}
-              roughnessMap={metalMicro.roughnessMap}
-              roughness={0.28}
-              metalness={0.78}
-            />
-          </mesh>
-          <mesh position={[0, dims.bodyCenterY - dims.height / 2 - 0.01, 0]} castShadow={castShadow}>
-            <cylinderGeometry args={[dims.bottomRadius + 0.016, dims.bottomRadius + 0.016, 0.052, 36]} />
-            <meshStandardMaterial
-              color={trimColor}
-              roughnessMap={metalMicro.roughnessMap}
-              roughness={0.32}
-              metalness={0.72}
-            />
-          </mesh>
-
-          {/* Base decorative cap */}
-          <mesh position={[0, dims.bodyCenterY - dims.height / 2 - 0.06, 0]} castShadow={castShadow}>
-            <cylinderGeometry args={[dims.bottomRadius * 0.82, dims.bottomRadius * 0.65, 0.08, 28]} />
-            <meshStandardMaterial color="#272932" roughness={0.72} metalness={0.2} />
-          </mesh>
-
-          {/* Natural artisan wooden launch dowel stick */}
-          <mesh position={[dims.bottomRadius + 0.036, 0.72, -0.02]} castShadow={castShadow}>
-            <boxGeometry args={[0.046, 1.44, 0.046]} />
-            <meshStandardMaterial
-              map={woodTex.map}
-              roughnessMap={woodTex.roughnessMap}
-              color="#d8b489"
-              roughness={0.84}
-              metalness={0.02}
-            />
-          </mesh>
-
-          {/* Two brass stick clamping rings */}
-          {[dims.bodyCenterY + 0.34, dims.bodyCenterY - 0.36].map((ringY, idx) => (
-            <mesh key={idx} position={[dims.bottomRadius + 0.02, ringY, -0.02]}>
-              <boxGeometry args={[0.08, 0.036, 0.068]} />
-              <meshStandardMaterial color={trimColor} roughness={0.32} metalness={0.78} />
-            </mesh>
-          ))}
-        </group>
-      )}
-
-      {/* ================================================================= */}
-      {/* FOUNTAIN MODEL                                                    */}
-      {/* ================================================================= */}
-      {product.fireworkType === 'fountain' && (
-        <group>
-          {/* Sturdy octagonal craft pedestal plinth */}
-          <mesh position={[0, 0.065, 0]} castShadow={castShadow} receiveShadow>
-            <cylinderGeometry args={[0.45, 0.5, 0.13, 8]} />
-            <meshStandardMaterial
-              color={product.baseColor}
-              roughnessMap={paperMicro.roughnessMap}
-              roughness={0.68}
-              metalness={0.14}
-            />
-          </mesh>
-          <mesh position={[0, 0.135, 0]} castShadow={castShadow}>
-            <cylinderGeometry args={[0.37, 0.44, 0.036, 8]} />
-            <meshStandardMaterial
-              color={trimColor}
-              roughnessMap={metalMicro.roughnessMap}
-              roughness={0.3}
-              metalness={0.75}
-            />
-          </mesh>
-
-          {/* Tapered conical wrapped fountain body (rotated PI so u=0.5 faces +Z) */}
-          <mesh
-            position={[0, dims.bodyCenterY, 0]}
-            rotation={[0, Math.PI, 0]}
-            castShadow={castShadow}
-            receiveShadow
-          >
-            <cylinderGeometry args={[dims.topRadius, dims.bottomRadius, dims.height, 40, 1, false]} />
-            {isFullyWrapped ? (
-              <meshStandardMaterial
-                map={packagingTextures.map}
-                roughnessMap={packagingTextures.roughnessMap}
-                bumpMap={paperMicro.bumpMap}
-                bumpScale={0.004}
-                roughness={finish.roughness}
-                metalness={finish.metalness}
-              />
-            ) : (
-              <meshStandardMaterial
-                color={bareKraftColor}
-                roughnessMap={paperMicro.roughnessMap}
-                bumpMap={paperMicro.bumpMap}
-                bumpScale={0.006}
-                roughness={0.9}
-                metalness={0.02}
-              />
-            )}
-          </mesh>
-
-          {/* Decorative metallic collar & top fountain nozzle rim */}
-          <mesh position={[0, dims.bodyCenterY + dims.height / 2 + 0.02, 0]} castShadow={castShadow}>
-            <cylinderGeometry args={[dims.topRadius + 0.018, dims.topRadius + 0.026, 0.065, 36]} />
-            <meshStandardMaterial
-              color={trimColor}
-              roughnessMap={metalMicro.roughnessMap}
-              roughness={0.28}
-              metalness={0.82}
-            />
-          </mesh>
-          <mesh position={[0, dims.bodyCenterY + dims.height / 2 + 0.062, 0]} castShadow={castShadow}>
-            <cylinderGeometry args={[dims.topRadius * 0.72, dims.topRadius * 0.86, 0.05, 32]} />
-            <meshStandardMaterial color="#1f232c" roughness={0.62} metalness={0.35} />
-          </mesh>
-          <mesh position={[0, dims.bodyCenterY + dims.height / 2 + 0.088, 0]}>
-            <cylinderGeometry args={[dims.topRadius * 0.5, dims.topRadius * 0.5, 0.012, 24]} />
-            <meshStandardMaterial color="#0b0d12" roughness={0.9} metalness={0.1} />
+      {!wrapped && (
+        <group ref={sheetRef}>
+          <mesh geometry={sheetGeometry} material={model.printed} castShadow receiveShadow />
+          <mesh geometry={sheetGeometry} receiveShadow>
+            <meshStandardMaterial color="#E9DDC8" roughness={0.9} side={THREE.BackSide} />
           </mesh>
         </group>
       )}
 
-      {/* ================================================================= */}
-      {/* GRAND MULTI-TUBE SHOWCASE CAKE MODEL                              */}
-      {/* ================================================================= */}
-      {product.fireworkType === 'grand' && (
+      {showStand && product.fireworkType === 'rocket' && (
         <group>
-          {/* Heavy luxury display pedestal base */}
-          <mesh position={[0, 0.06, 0]} castShadow={castShadow} receiveShadow>
-            <cylinderGeometry args={[0.63, 0.66, 0.12, 36]} />
-            <meshStandardMaterial color="#191b22" roughness={0.52} metalness={0.35} />
+          <mesh position={[0, 0.02, 0]} castShadow receiveShadow>
+            <cylinderGeometry args={[0.2, 0.215, 0.04, 48]} />
+            <meshStandardMaterial color="#4A2F1E" roughness={0.6} />
           </mesh>
-          <mesh position={[0, 0.13, 0]} castShadow={castShadow}>
-            <cylinderGeometry args={[0.6, 0.62, 0.035, 36]} />
-            <meshStandardMaterial
-              color={trimColor}
-              roughnessMap={metalMicro.roughnessMap}
-              roughness={0.26}
-              metalness={0.82}
-            />
+          <mesh position={[0.114, 0.065, 0]} castShadow>
+            <cylinderGeometry args={[0.02, 0.026, 0.06, 24]} />
+            <meshStandardMaterial color="#D4A857" roughness={0.28} metalness={0.88} />
           </mesh>
-
-          {/* Grand cylindrical showcase drum body (rotated PI so u=0.5 faces +Z) */}
-          <mesh
-            position={[0, dims.bodyCenterY, 0]}
-            rotation={[0, Math.PI, 0]}
-            castShadow={castShadow}
-            receiveShadow
-          >
-            <cylinderGeometry args={[dims.topRadius, dims.bottomRadius, dims.height, 44, 1, false]} />
-            {isFullyWrapped ? (
-              <meshStandardMaterial
-                map={packagingTextures.map}
-                roughnessMap={packagingTextures.roughnessMap}
-                bumpMap={paperMicro.bumpMap}
-                bumpScale={0.004}
-                roughness={finish.roughness}
-                metalness={finish.metalness}
-              />
-            ) : (
-              <meshStandardMaterial
-                color={bareKraftColor}
-                roughnessMap={paperMicro.roughnessMap}
-                bumpMap={paperMicro.bumpMap}
-                bumpScale={0.006}
-                roughness={0.9}
-                metalness={0.02}
-              />
-            )}
-          </mesh>
-
-          {/* Top gold crown lid rim */}
-          <mesh position={[0, dims.bodyCenterY + dims.height / 2 + 0.02, 0]} castShadow={castShadow}>
-            <cylinderGeometry args={[dims.topRadius + 0.025, dims.topRadius + 0.025, 0.06, 44]} />
-            <meshStandardMaterial
-              color={trimColor}
-              roughnessMap={metalMicro.roughnessMap}
-              roughness={0.26}
-              metalness={0.82}
-            />
-          </mesh>
-
-          {/* Decorative 7-port ceremonial stage top plate (purely ornamental exterior) */}
-          <mesh position={[0, dims.bodyCenterY + dims.height / 2 + 0.052, 0]}>
-            <cylinderGeometry args={[dims.topRadius - 0.02, dims.topRadius - 0.02, 0.02, 36]} />
-            <meshStandardMaterial color="#181b24" roughness={0.68} metalness={0.28} />
-          </mesh>
-          {[
-            [0, 0],
-            [0.29, 0],
-            [-0.29, 0],
-            [0.145, 0.25],
-            [-0.145, 0.25],
-            [0.145, -0.25],
-            [-0.145, -0.25],
-          ].map(([tx, tz], idx) => (
-            <group key={idx} position={[tx, dims.bodyCenterY + dims.height / 2 + 0.078, tz]}>
-              <mesh castShadow={castShadow}>
-                <cylinderGeometry args={[0.105, 0.11, 0.045, 20]} />
-                <meshStandardMaterial color={trimColor} roughness={0.32} metalness={0.76} />
-              </mesh>
-              <mesh position={[0, 0.018, 0]}>
-                <cylinderGeometry args={[0.078, 0.078, 0.016, 18]} />
-                <meshStandardMaterial color="#0b0d14" roughness={0.9} metalness={0.1} />
-              </mesh>
-            </group>
-          ))}
         </group>
       )}
 
-      {/* ================================================================= */}
-      {/* DYNAMIC BENDING 3D WRAPPING PAPER SHEET (wrapProgress < 1)        */}
-      {/* ================================================================= */}
-      {!isFullyWrapped && (
-        <WrappingPaperSheet
-          dimensions={dims}
-          wrapProgress={wrapProgress}
-          map={packagingTextures.map}
-          roughnessMap={packagingTextures.roughnessMap}
-          roughness={finish.roughness}
-          metalness={finish.metalness}
-        />
-      )}
-
-      {/* ================================================================= */}
-      {/* VIRTUAL MATERIAL LUMINOUS SHIMMER ORNAMENTS                       */}
-      {/* ================================================================= */}
       {showMaterialShimmer && shimmerColors.length > 0 && (
-        <group ref={shimmerGroupRef} position={[0, dims.bodyCenterY, 0]}>
-          {shimmerColors.map((col, idx) => {
+        <group ref={shimmerRef} position={[0, info.height * 0.55, 0]}>
+          {shimmerColors.map((color, idx) => {
             const angle = (idx / shimmerColors.length) * Math.PI * 2;
-            const orbitR = Math.max(dims.topRadius, dims.bottomRadius) + 0.16;
-            const orbitY = ((idx % 3) - 1) * 0.26;
+            const orbit = info.radius + 0.16;
             return (
-              <mesh
-                key={`${col}-${idx}`}
-                position={[Math.cos(angle) * orbitR, orbitY, Math.sin(angle) * orbitR]}
+              <sprite
+                scale={0.045}
+                key={`${color}-${idx}`}
+                position={[Math.cos(angle) * orbit, ((idx % 3) - 1) * info.height * 0.16, Math.sin(angle) * orbit]}
               >
-                <octahedronGeometry args={[0.036, 0]} />
-                <meshStandardMaterial
-                  color={col}
-                  emissive={col}
-                  emissiveIntensity={1.6}
-                  roughness={0.15}
-                  metalness={0.4}
+                <spriteMaterial
+                  map={getSmokePuffTexture()}
+                  color={color}
+                  transparent
+                  opacity={0.9}
+                  depthWrite={false}
+                  blending={THREE.AdditiveBlending}
                   toneMapped={false}
                 />
-              </mesh>
+              </sprite>
             );
           })}
         </group>
@@ -541,3 +415,10 @@ export const FireworkModel3D: React.FC<FireworkModel3DProps> = ({
     </group>
   );
 };
+
+/** Remounts per type so each model starts with its own geometry, layout and textures. */
+export const FireworkModel3D: React.FC<FireworkModel3DProps> = (props) => (
+  <Suspense fallback={null}>
+    <FireworkModelContent key={props.product.fireworkType} {...props} />
+  </Suspense>
+);

@@ -12,11 +12,13 @@ export const MainMenuScene3D: React.FC = () => {
   const qualityTier = useFireworkStore((s) => s.qualityTier);
   const flashIntensityRef = useRef(0);
   const flashColorRef = useRef(new THREE.Color('#ffd15c'));
+  const flashPositionRef = useRef(new THREE.Vector3(0, 21, -50));
   const { camera } = useThree();
 
-  const handleFlashChange = useCallback((intensity: number, color: THREE.Color) => {
+  const handleFlashChange = useCallback((intensity: number, color: THREE.Color, position: THREE.Vector3) => {
     flashIntensityRef.current = intensity;
     flashColorRef.current.copy(color);
+    flashPositionRef.current.copy(position);
   }, []);
 
   useFrame((state) => {
@@ -35,6 +37,7 @@ export const MainMenuScene3D: React.FC = () => {
       <KoreanNightSeaBackdrop
         flashIntensityRef={flashIntensityRef}
         flashColorRef={flashColorRef}
+        flashPositionRef={flashPositionRef}
         oceanStartZ={-4}
       />
       <AmbientSkyFireworks qualityTier={qualityTier} onFlashChange={handleFlashChange} />
@@ -79,7 +82,7 @@ export const MainMenuOverlay: React.FC<MainMenuOverlayProps> = ({ onOpenSettings
   };
 
   return (
-    <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between px-safe pt-safe pb-safe">
+    <div className="theme-night pointer-events-none fixed inset-0 z-10 flex flex-col justify-between px-safe pt-safe pb-safe">
       {/* Top-right subtle icon actions */}
       <div className="flex items-center justify-end gap-2">
         <button

@@ -6,16 +6,8 @@ export interface PBRTextureSet {
   bumpMap: THREE.CanvasTexture;
 }
 
-export interface SurfaceMicroTextureSet {
-  roughnessMap: THREE.CanvasTexture;
-  bumpMap: THREE.CanvasTexture;
-}
-
-let cachedWood: PBRTextureSet | null = null;
+let cachedPlaster: PBRTextureSet | null = null;
 let cachedSand: PBRTextureSet | null = null;
-let cachedPaperFiber: SurfaceMicroTextureSet | null = null;
-let cachedBrushedMetal: SurfaceMicroTextureSet | null = null;
-let cachedParticleGlow: THREE.CanvasTexture | null = null;
 let cachedSmokePuff: THREE.CanvasTexture | null = null;
 
 function hash2D(x: number, y: number, seed = 1337): number {
@@ -34,122 +26,105 @@ function configureTexture(
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repeatX, repeatY);
-  tex.anisotropy = 4;
+  tex.anisotropy = 8;
   tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   tex.needsUpdate = true;
   return tex;
 }
 
-export function getWoodWorkbenchTextures(): PBRTextureSet {
-  if (cachedWood) return cachedWood;
+/** Warm limewashed plaster for the atelier walls */
+export function getPlasterTextures(): PBRTextureSet {
+  if (cachedPlaster) return cachedPlaster;
 
-  const size = 512;
-  const colorCanvas = document.createElement('canvas');
-  colorCanvas.width = size;
-  colorCanvas.height = size;
-  const cCtx = colorCanvas.getContext('2d')!;
+  const size = 1024;
+  const make = () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    return canvas;
+  };
+  const colorCanvas = make();
+  const roughCanvas = make();
+  const bumpCanvas = make();
+  const c = colorCanvas.getContext('2d')!;
+  const r = roughCanvas.getContext('2d')!;
+  const b = bumpCanvas.getContext('2d')!;
 
-  const roughCanvas = document.createElement('canvas');
-  roughCanvas.width = size;
-  roughCanvas.height = size;
-  const rCtx = roughCanvas.getContext('2d')!;
+  c.fillStyle = '#3B2D23';
+  c.fillRect(0, 0, size, size);
+  r.fillStyle = '#ebebeb';
+  r.fillRect(0, 0, size, size);
+  b.fillStyle = '#808080';
+  b.fillRect(0, 0, size, size);
 
-  const bumpCanvas = document.createElement('canvas');
-  bumpCanvas.width = size;
-  bumpCanvas.height = size;
-  const bCtx = bumpCanvas.getContext('2d')!;
-
-  // Warm artisan walnut/oak plank base
-  const plankCount = 4;
-  const plankH = size / plankCount;
-
-  for (let p = 0; p < plankCount; p++) {
-    const y0 = p * plankH;
-    const toneShift = (hash2D(p, 7, 101) - 0.5) * 18;
-    const baseR = Math.round(98 + toneShift);
-    const baseG = Math.round(64 + toneShift * 0.72);
-    const baseB = Math.round(41 + toneShift * 0.5);
-
-    cCtx.fillStyle = `rgb(${baseR}, ${baseG}, ${baseB})`;
-    cCtx.fillRect(0, y0, size, plankH);
-
-    rCtx.fillStyle = `rgb(${Math.round(168 + toneShift * 0.5)}, ${Math.round(168 + toneShift * 0.5)}, ${Math.round(168 + toneShift * 0.5)})`;
-    rCtx.fillRect(0, y0, size, plankH);
-
-    bCtx.fillStyle = '#808080';
-    bCtx.fillRect(0, y0, size, plankH);
-
-    // Fine wood grain fibers
-    for (let i = 0; i < 120; i++) {
-      const y = y0 + (i / 120) * plankH;
-      const waveAmp = 1.4 + hash2D(p, i, 202) * 2.8;
-      const waveFreq = 0.012 + hash2D(i, p, 303) * 0.015;
-      const phase = hash2D(i, p, 404) * Math.PI * 2;
-      const dark = hash2D(p, i, 505) > 0.45;
-      const alpha = 0.05 + hash2D(i, p, 606) * 0.14;
-
-      cCtx.strokeStyle = dark
-        ? `rgba(42, 24, 12, ${alpha.toFixed(3)})`
-        : `rgba(154, 108, 68, ${(alpha * 0.7).toFixed(3)})`;
-      cCtx.lineWidth = 0.8 + hash2D(p, i, 707) * 1.4;
-      cCtx.beginPath();
-      for (let x = 0; x <= size; x += 16) {
-        const yy = y + Math.sin(x * waveFreq + phase) * waveAmp;
-        if (x === 0) cCtx.moveTo(x, yy);
-        else cCtx.lineTo(x, yy);
+  // Draws wrapped around every edge so the texture tiles
+  const tiled = (x: number, y: number, reach: number, draw: (x: number, y: number) => void) => {
+    for (const ox of [-size, 0, size]) {
+      for (const oy of [-size, 0, size]) {
+        const px = x + ox;
+        const py = y + oy;
+        if (px > -reach && px < size + reach && py > -reach && py < size + reach) draw(px, py);
       }
-      cCtx.stroke();
-
-      // Roughness & bump grain streaks
-      rCtx.strokeStyle = dark
-        ? `rgba(215, 215, 215, ${(alpha * 0.8).toFixed(3)})`
-        : `rgba(130, 130, 130, ${(alpha * 0.6).toFixed(3)})`;
-      rCtx.lineWidth = 1;
-      rCtx.beginPath();
-      rCtx.moveTo(0, y);
-      rCtx.lineTo(size, y);
-      rCtx.stroke();
-
-      bCtx.strokeStyle = dark
-        ? `rgba(92, 92, 92, ${(alpha * 0.9).toFixed(3)})`
-        : `rgba(165, 165, 165, ${(alpha * 0.6).toFixed(3)})`;
-      bCtx.lineWidth = 1;
-      bCtx.beginPath();
-      bCtx.moveTo(0, y);
-      bCtx.lineTo(size, y);
-      bCtx.stroke();
     }
+  };
 
-    // Subtle knot in wood plank
-    const knotX = 70 + hash2D(p, 19, 808) * (size - 140);
-    const knotY = y0 + plankH * (0.3 + hash2D(p, 29, 909) * 0.4);
-    const knotGrad = cCtx.createRadialGradient(knotX, knotY, 2, knotX, knotY, 22);
-    knotGrad.addColorStop(0, 'rgba(34, 18, 8, 0.5)');
-    knotGrad.addColorStop(0.55, 'rgba(58, 34, 18, 0.22)');
-    knotGrad.addColorStop(1, 'rgba(58, 34, 18, 0)');
-    cCtx.fillStyle = knotGrad;
-    cCtx.beginPath();
-    cCtx.ellipse(knotX, knotY, 24, 10, 0.08, 0, Math.PI * 2);
-    cCtx.fill();
-
-    // Plank seam bevel
-    cCtx.fillStyle = 'rgba(20, 11, 5, 0.72)';
-    cCtx.fillRect(0, y0, size, 2.5);
-    cCtx.fillStyle = 'rgba(182, 138, 96, 0.18)';
-    cCtx.fillRect(0, y0 + 2.5, size, 1.5);
-
-    bCtx.fillStyle = '#202020';
-    bCtx.fillRect(0, y0, size, 3);
-    rCtx.fillStyle = '#f0f0f0';
-    rCtx.fillRect(0, y0, size, 3);
+  // Cloudy limewash depth
+  for (let i = 0; i < 70; i++) {
+    const radius = 60 + hash2D(i, 3, 601) * 200;
+    const tone = hash2D(i, 4, 602) > 0.5 ? '104, 80, 60' : '42, 31, 24';
+    const alpha = 0.12 + hash2D(i, 5, 603) * 0.16;
+    tiled(hash2D(i, 1, 604) * size, hash2D(i, 2, 605) * size, radius, (x, y) => {
+      const g = c.createRadialGradient(x, y, 0, x, y, radius);
+      g.addColorStop(0, `rgba(${tone}, ${alpha})`);
+      g.addColorStop(1, `rgba(${tone}, 0)`);
+      c.fillStyle = g;
+      c.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+    });
   }
 
-  cachedWood = {
-    map: configureTexture(colorCanvas, 2, 2, true),
-    roughnessMap: configureTexture(roughCanvas, 2, 2, false),
-    bumpMap: configureTexture(bumpCanvas, 2, 2, false),
+  // Crossed brush and trowel strokes
+  for (let i = 0; i < 900; i++) {
+    const len = 30 + hash2D(i, 13, 606) * 110;
+    const angle = (hash2D(i, 14, 607) > 0.5 ? 0.7 : -0.7) + (hash2D(i, 15, 608) - 0.5) * 0.9;
+    const light = hash2D(i, 16, 609) > 0.5;
+    const width = 3 + hash2D(i, 17, 610) * 12;
+    tiled(hash2D(i, 11, 611) * size, hash2D(i, 12, 612) * size, len, (x, y) => {
+      const stroke = (ctx: CanvasRenderingContext2D, style: string) => {
+        ctx.strokeStyle = style;
+        ctx.lineWidth = width;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.quadraticCurveTo(
+          x + Math.cos(angle + 0.25) * len * 0.5,
+          y + Math.sin(angle + 0.25) * len * 0.5,
+          x + Math.cos(angle) * len,
+          y + Math.sin(angle) * len,
+        );
+        ctx.stroke();
+      };
+      stroke(c, light ? 'rgba(122, 96, 72, 0.055)' : 'rgba(30, 21, 15, 0.065)');
+      stroke(b, light ? 'rgba(200, 200, 200, 0.09)' : 'rgba(50, 50, 50, 0.09)');
+    });
+  }
+
+  // Sandy tooth
+  for (let i = 0; i < 9000; i++) {
+    const x = hash2D(i, 21, 613) * size;
+    const y = hash2D(i, 22, 614) * size;
+    const light = hash2D(i, 23, 615) > 0.5;
+    c.fillStyle = light ? 'rgba(150, 120, 92, 0.10)' : 'rgba(20, 13, 9, 0.14)';
+    c.fillRect(x, y, 1.5, 1.5);
+    b.fillStyle = light ? 'rgba(220, 220, 220, 0.25)' : 'rgba(30, 30, 30, 0.25)';
+    b.fillRect(x, y, 1.5, 1.5);
+  }
+
+  cachedPlaster = {
+    map: configureTexture(colorCanvas, 1, 1, true),
+    roughnessMap: configureTexture(roughCanvas, 1, 1, false),
+    bumpMap: configureTexture(bumpCanvas, 1, 1, false),
   };
-  return cachedWood;
+  return cachedPlaster;
 }
 
 export function getCoastalSandTextures(): PBRTextureSet {
@@ -171,25 +146,36 @@ export function getCoastalSandTextures(): PBRTextureSet {
   bumpCanvas.height = size;
   const bCtx = bumpCanvas.getContext('2d')!;
 
-  // Dark moonlit coastal beach sand
-  cCtx.fillStyle = '#1f232e';
-  cCtx.fillRect(0, 0, size, size);
-  rCtx.fillStyle = '#dcdcdc';
-  rCtx.fillRect(0, 0, size, size);
-  bCtx.fillStyle = '#808080';
-  bCtx.fillRect(0, 0, size, size);
-
-  // Wind-carved gentle beach ripples
-  for (let y = 0; y < size; y += 2) {
-    const wave = Math.sin((y / size) * Math.PI * 16) * 0.5 + 0.5;
-    const shade = Math.round(24 + wave * 14);
-    cCtx.fillStyle = `rgba(${shade + 6}, ${shade + 9}, ${shade + 18}, 0.25)`;
-    cCtx.fillRect(0, y, size, 2);
-
-    const bVal = Math.round(112 + wave * 34);
-    bCtx.fillStyle = `rgb(${bVal}, ${bVal}, ${bVal})`;
-    bCtx.fillRect(0, y, size, 2);
+  // Pale coastal sand with soft wind ripples that wander instead of running in straight rows.
+  // Every term is periodic so the tile repeats without a seam.
+  const colorData = cCtx.createImageData(size, size);
+  const bumpData = bCtx.createImageData(size, size);
+  const TAU = Math.PI * 2;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const v = y / size;
+      const drift = Math.sin(TAU * (u + v)) * 0.34 + Math.sin(TAU * (2 * u - v) + 1.7) * 0.2;
+      const patch = 0.5 + 0.5 * Math.sin(TAU * (u - 2 * v) + Math.sin(TAU * (u + v)) * 1.3);
+      const ripple = Math.sin(TAU * (6 * v + drift)) * (0.25 + 0.75 * patch);
+      const grain = hash2D(x, y, 41) - 0.5;
+      const light = 1 + ripple * 0.045 + (patch - 0.5) * 0.06 + grain * 0.2;
+      const i = (y * size + x) * 4;
+      colorData.data[i] = 126 * light;
+      colorData.data[i + 1] = 108 * light;
+      colorData.data[i + 2] = 84 * light;
+      colorData.data[i + 3] = 255;
+      const height = 128 + ripple * 26 + grain * 26;
+      bumpData.data[i] = height;
+      bumpData.data[i + 1] = height;
+      bumpData.data[i + 2] = height;
+      bumpData.data[i + 3] = 255;
+    }
   }
+  cCtx.putImageData(colorData, 0, 0);
+  bCtx.putImageData(bumpData, 0, 0);
+  rCtx.fillStyle = '#ececec';
+  rCtx.fillRect(0, 0, size, size);
 
   // Fine sand grain & subtle wet mica glints
   for (let i = 0; i < 6500; i++) {
@@ -198,13 +184,13 @@ export function getCoastalSandTextures(): PBRTextureSet {
     const v = hash2D(i, 3, 99);
     if (v > 0.965) {
       // Subtle quartz/shell micro glint
-      cCtx.fillStyle = 'rgba(130, 145, 175, 0.35)';
+      cCtx.fillStyle = 'rgba(214, 214, 220, 0.4)';
       rCtx.fillStyle = 'rgba(95, 95, 95, 0.6)';
     } else if (v > 0.5) {
-      cCtx.fillStyle = 'rgba(54, 58, 72, 0.35)';
+      cCtx.fillStyle = 'rgba(168, 148, 118, 0.3)';
       rCtx.fillStyle = 'rgba(230, 230, 230, 0.35)';
     } else {
-      cCtx.fillStyle = 'rgba(14, 17, 25, 0.42)';
+      cCtx.fillStyle = 'rgba(66, 54, 42, 0.32)';
       rCtx.fillStyle = 'rgba(205, 205, 205, 0.35)';
     }
     cCtx.fillRect(x, y, 2, 2);
@@ -216,123 +202,11 @@ export function getCoastalSandTextures(): PBRTextureSet {
   }
 
   cachedSand = {
-    map: configureTexture(colorCanvas, 10, 10, true),
-    roughnessMap: configureTexture(roughCanvas, 10, 10, false),
-    bumpMap: configureTexture(bumpCanvas, 10, 10, false),
+    map: configureTexture(colorCanvas, 72, 30, true),
+    roughnessMap: configureTexture(roughCanvas, 72, 30, false),
+    bumpMap: configureTexture(bumpCanvas, 72, 30, false),
   };
   return cachedSand;
-}
-
-export function getPaperFiberTextures(): SurfaceMicroTextureSet {
-  if (cachedPaperFiber) return cachedPaperFiber;
-
-  const size = 256;
-  const roughCanvas = document.createElement('canvas');
-  roughCanvas.width = size;
-  roughCanvas.height = size;
-  const rCtx = roughCanvas.getContext('2d')!;
-
-  const bumpCanvas = document.createElement('canvas');
-  bumpCanvas.width = size;
-  bumpCanvas.height = size;
-  const bCtx = bumpCanvas.getContext('2d')!;
-
-  rCtx.fillStyle = '#cfcfcf';
-  rCtx.fillRect(0, 0, size, size);
-  bCtx.fillStyle = '#808080';
-  bCtx.fillRect(0, 0, size, size);
-
-  // Subtle tactile cotton/kraft fibers
-  for (let i = 0; i < 1800; i++) {
-    const x = hash2D(i, 11, 31) * size;
-    const y = hash2D(i, 17, 37) * size;
-    const len = 3 + hash2D(i, 23, 41) * 9;
-    const ang = hash2D(i, 29, 43) * Math.PI * 2;
-    const bright = hash2D(i, 31, 47) > 0.5;
-
-    bCtx.strokeStyle = bright ? 'rgba(162, 162, 162, 0.28)' : 'rgba(98, 98, 98, 0.28)';
-    bCtx.lineWidth = 0.7;
-    bCtx.beginPath();
-    bCtx.moveTo(x, y);
-    bCtx.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
-    bCtx.stroke();
-
-    rCtx.strokeStyle = bright ? 'rgba(235, 235, 235, 0.22)' : 'rgba(180, 180, 180, 0.22)';
-    rCtx.lineWidth = 0.8;
-    rCtx.beginPath();
-    rCtx.moveTo(x, y);
-    rCtx.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
-    rCtx.stroke();
-  }
-
-  cachedPaperFiber = {
-    roughnessMap: configureTexture(roughCanvas, 3, 3, false),
-    bumpMap: configureTexture(bumpCanvas, 3, 3, false),
-  };
-  return cachedPaperFiber;
-}
-
-export function getBrushedMetalTextures(): SurfaceMicroTextureSet {
-  if (cachedBrushedMetal) return cachedBrushedMetal;
-
-  const size = 256;
-  const roughCanvas = document.createElement('canvas');
-  roughCanvas.width = size;
-  roughCanvas.height = size;
-  const rCtx = roughCanvas.getContext('2d')!;
-
-  const bumpCanvas = document.createElement('canvas');
-  bumpCanvas.width = size;
-  bumpCanvas.height = size;
-  const bCtx = bumpCanvas.getContext('2d')!;
-
-  rCtx.fillStyle = '#5e5e5e';
-  rCtx.fillRect(0, 0, size, size);
-  bCtx.fillStyle = '#808080';
-  bCtx.fillRect(0, 0, size, size);
-
-  for (let y = 0; y < size; y++) {
-    const v = hash2D(y, 5, 512);
-    const rv = Math.round(70 + v * 58);
-    const bv = Math.round(114 + v * 28);
-    rCtx.fillStyle = `rgb(${rv}, ${rv}, ${rv})`;
-    rCtx.fillRect(0, y, size, 1);
-    bCtx.fillStyle = `rgb(${bv}, ${bv}, ${bv})`;
-    bCtx.fillRect(0, y, size, 1);
-  }
-
-  cachedBrushedMetal = {
-    roughnessMap: configureTexture(roughCanvas, 2, 2, false),
-    bumpMap: configureTexture(bumpCanvas, 2, 2, false),
-  };
-  return cachedBrushedMetal;
-}
-
-export function getParticleGlowTexture(): THREE.CanvasTexture {
-  if (cachedParticleGlow) return cachedParticleGlow;
-
-  const size = 128;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
-  const half = size / 2;
-
-  const grad = ctx.createRadialGradient(half, half, 0, half, half, half);
-  grad.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
-  grad.addColorStop(0.18, 'rgba(255, 255, 255, 0.92)');
-  grad.addColorStop(0.45, 'rgba(255, 240, 210, 0.36)');
-  grad.addColorStop(0.75, 'rgba(255, 220, 180, 0.08)');
-  grad.addColorStop(1.0, 'rgba(255, 220, 180, 0.0)');
-
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, size, size);
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
-  cachedParticleGlow = tex;
-  return tex;
 }
 
 export function getSmokePuffTexture(): THREE.CanvasTexture {

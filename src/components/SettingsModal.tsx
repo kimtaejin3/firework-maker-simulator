@@ -124,7 +124,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
         {/* Clear unobtrusive virtual simulation notice */}
         <p className="mt-5 rounded-2xl border border-white/10 bg-white/[0.03] p-3 text-[11px] leading-relaxed text-stone-400">
           본 시뮬레이터는 순수 가상 그래픽 체험이며, 실제 폭죽 제조를 위한 교육 도구가 아닙니다.
-          내부 화약 배합이나 실제 제조 구조는 포함되지 않습니다.
+          모든 재료는 가상 재료이며 실제 제조 구조는 포함되지 않습니다.
         </p>
       </div>
     </div>
